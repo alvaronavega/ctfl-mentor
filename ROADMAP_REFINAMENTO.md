@@ -17,7 +17,7 @@ O propósito continua sendo apoiar a preparação para CTFL com estudo, revisão
 | Prioridade | Entrega | Dependência principal | Estado |
 | --- | --- | --- | --- |
 | P0 | Preservar referência do estado atual no Git, definir decisões críticas e criar testes isolados | Escolhas de autenticação, persistência e recuperação | Em andamento: testes iniciais SQLite em memória |
-| P1 | Base de dados, migrations, backup, restauração e importação legada | P0 | Em andamento: migrations base (schema_migrations) no SQLite |
+| P1 | Base de dados, migrations, backup, restauração e importação legada | P0 | Em andamento: migrations base + backup/salvamento atômico (SQLite) |
 | P2 | Contas, isolamento de usuários, privacidade e proteção de credenciais | P0 e P1 | Pendente |
 | P3 | IDs estáveis, conteúdo e progresso versionados | P1 e P2 | Pendente |
 | P4 | Importação de syllabus por PDF, prévia e publicação autorizada | P2 e P3 | Pendente |

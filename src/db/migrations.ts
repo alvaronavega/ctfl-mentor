@@ -80,6 +80,22 @@ export function createDbBackup(sourcePath: string, backupDirectory: string): str
   return dest;
 }
 
+export function writeFileAtomically(targetPath: string, data: Buffer): void {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const tmpName = `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = path.join(dir, tmpName);
+
+  fs.writeFileSync(tmpPath, data);
+  fs.renameSync(tmpPath, targetPath);
+}
+
+export function createDbBackupIfExists(sourcePath: string, backupDirectory: string): string | null {
+  if (!fs.existsSync(sourcePath)) return null;
+  return createDbBackup(sourcePath, backupDirectory);
+}
+
 export function verifyDbFileExists(dbPath: string): void {
   if (!fs.existsSync(dbPath)) {
     throw new Error(`Banco não encontrado em ${dbPath}`);

@@ -2,7 +2,7 @@ import initSqlJs from 'sql.js';
 import path from 'path';
 import fs from 'fs';
 import type { Database, DatabaseWriteResult } from './contracts';
-import { applyMigrations } from './migrations';
+import { applyMigrations, createDbBackupIfExists, writeFileAtomically } from './migrations';
 
 let db: SqlJsWrapper | null = null;
 let SQL: any = null;
@@ -58,12 +58,19 @@ class SqlJsWrapper implements Database {
   }
 }
 
+let hasBackedUpDbFile = false;
+
 function saveDbToFile(database: any) {
   if (!dbPath) return;
   try {
+    if (!hasBackedUpDbFile && fs.existsSync(dbPath)) {
+      createDbBackupIfExists(dbPath, path.join(process.cwd(), 'backups'));
+      hasBackedUpDbFile = true;
+    }
+
     const data = database.export();
     const buffer = Buffer.from(data);
-    fs.writeFileSync(dbPath, buffer);
+    writeFileAtomically(dbPath, buffer);
   } catch (err) {
     console.error("Failed to save sqlite file:", err);
   }
@@ -86,6 +93,7 @@ async function initializeDatabase(): Promise<SqlJsWrapper> {
   }
 
   dbPath = process.env.APP_ENV === 'test' ? '' : path.join(process.cwd(), 'mentor_ctfl.db');
+  hasBackedUpDbFile = false;
   let rawDb: any;
 
   if (dbPath && fs.existsSync(dbPath)) {
