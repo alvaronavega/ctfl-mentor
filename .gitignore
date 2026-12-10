@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+
+# Build & output
+build/
+dist/
+coverage/
+
+# Local environment & secrets
+.env*
+!.env.example
+
+# Local SQLite database & user progress
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Downloaded local AI & TTS models / weights
+models/
+*.gguf
+*.onnx
+*.onnx.data
+*.bin
+
+# Scratch, test artifacts & AI Studio chat assets
+test.txt
+*.log
+*.tmp
+*.bak
+public/assets/aistudio/
+.aistudio/
+
+# OS & editor files
+.DS_Store
+Thumbs.db

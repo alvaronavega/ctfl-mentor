@@ -1,0 +1,6 @@
+{
+  "name": "CTFL Study Mentor",
+  "description": "An interactive study application for the CTFL certification featuring AI-generated lessons, SRS flashcards, and adaptive mock exams.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
