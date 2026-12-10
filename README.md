@@ -58,6 +58,7 @@ cd ctfl-mentor
 # Instale todas as dependências
 npm install
 ```
+*(Nota para usuários **Windows**: O pacote `sqlite3` utiliza nativamente arquivos compilados em C++. Caso ocorra erro de "bindings", certifique-se de ter as ferramentas de compilação do Windows instaladas rodando no PowerShell como Administrador: `npm install --global windows-build-tools` ou `npm install sqlite3 --build-from-source`)*
 
 ### 3. Configurar Variáveis de Ambiente (Opcional)
 Se desejar utilizar IA online (Google Gemini, OpenAI, etc.), crie um arquivo `.env` na raiz do projeto com base no arquivo `.env.example`:

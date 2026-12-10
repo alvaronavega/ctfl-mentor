@@ -1,17 +1,88 @@
-import sqlite3 from 'sqlite3';
-import { open } from 'sqlite';
+import initSqlJs from 'sql.js';
 import path from 'path';
+import fs from 'fs';
 
 let db: any = null;
+let SQL: any = null;
+let dbPath = '';
+
+class SqlJsWrapper {
+  private database: any;
+
+  constructor(database: any) {
+    this.database = database;
+  }
+
+  async get(sql: string, params: any[] = []): Promise<any> {
+    const stmt = this.database.prepare(sql);
+    stmt.bind(params);
+    let row: any = undefined;
+    if (stmt.step()) {
+      row = stmt.getAsObject();
+    }
+    stmt.free();
+    return row;
+  }
+
+  async all(sql: string, params: any[] = []): Promise<any[]> {
+    const stmt = this.database.prepare(sql);
+    stmt.bind(params);
+    const rows: any[] = [];
+    while (stmt.step()) {
+      rows.push(stmt.getAsObject());
+    }
+    stmt.free();
+    return rows;
+  }
+
+  async run(sql: string, params: any[] = []): Promise<{ changes: number; lastID: number }> {
+    const stmt = this.database.prepare(sql);
+    stmt.bind(params);
+    stmt.step();
+    stmt.free();
+    
+    const changes = this.database.getRowsModified();
+    const lastIDRes = this.database.exec("SELECT last_insert_rowid()");
+    const lastID = lastIDRes[0]?.values[0]?.[0] || 0;
+    
+    saveDbToFile(this.database);
+    return { changes, lastID };
+  }
+
+  async exec(sql: string): Promise<void> {
+    this.database.exec(sql);
+    saveDbToFile(this.database);
+  }
+}
+
+function saveDbToFile(database: any) {
+  try {
+    const data = database.export();
+    const buffer = Buffer.from(data);
+    fs.writeFileSync(dbPath, buffer);
+  } catch (err) {
+    console.error("Failed to save sqlite file:", err);
+  }
+}
 
 export async function getDatabase() {
   if (db) return db;
-  
-  const dbPath = path.join(process.cwd(), 'mentor_ctfl.db');
-  db = await open({
-    filename: dbPath,
-    driver: sqlite3.Database
-  });
+
+  if (!SQL) {
+    SQL = await initSqlJs();
+  }
+
+  dbPath = path.join(process.cwd(), 'mentor_ctfl.db');
+  let rawDb: any;
+
+  if (fs.existsSync(dbPath)) {
+    const fileBuffer = fs.readFileSync(dbPath);
+    rawDb = new SQL.Database(fileBuffer);
+  } else {
+    rawDb = new SQL.Database();
+  }
+
+  db = new SqlJsWrapper(rawDb);
 
   // Initialize tables
   await db.exec(`
@@ -40,7 +111,7 @@ export async function getDatabase() {
       title TEXT,
       content TEXT,
       source TEXT,
-      category TEXT, -- 'syllabus', 'test', 'custom'
+      category TEXT,
       created_at INTEGER
     );
 
