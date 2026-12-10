@@ -60,11 +60,19 @@ npm install
 ```
 
 ### 3. Configurar Variáveis de Ambiente (Opcional)
-Se desejar utilizar IA online (Google Gemini, OpenAI, etc.), renomeie ou crie o arquivo `.env` na raiz do projeto com base no `.env.example`:
+Se desejar utilizar IA online (Google Gemini, OpenAI, etc.), crie um arquivo `.env` na raiz do projeto com base no arquivo `.env.example`:
+
+**No Linux / macOS:**
 ```bash
 cp .env.example .env
 ```
-Abra o arquivo `.env` e insira sua chave (ex.: `GEMINI_API_KEY="AIza..."`). 
+
+**No Windows (PowerShell / Prompt de Comando):**
+```cmd
+copy .env.example .env
+```
+
+Abra o arquivo `.env` gerado e insira sua chave de API (ex.: `GEMINI_API_KEY="AIza..."`). 
 *Nota: Se nenhuma chave for informada, o aplicativo rodará perfeitamente em **Modo 100% Offline** utilizando a base oficial pré-seemeada.*
 
 ### 4. Iniciar em Modo de Desenvolvimento
