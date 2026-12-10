@@ -85,6 +85,14 @@ O servidor iniciará automaticamente na porta **3000**. Abra no seu navegador:
 http://localhost:3000
 ```
 
+### Ambiente de testes (planejado)
+
+**Ainda não implementado:** o projeto não possui script `npm test`, reconhecimento de `APP_ENV=test` nem proteção automática para isolar bancos de teste. Não use essa variável como garantia de segurança no estado atual.
+
+O plano é que o futuro comando de testes defina `APP_ENV=test` apenas para sua execução, sem precisar de arquivo `.env` e de forma compatível com Windows e Linux. A variável não é uma credencial. A configuração de IA descrita acima continua usando `.env` na versão atual.
+
+Para proteger os dados, os testes deverão usar um arquivo SQLite temporário no modo pessoal ou bancos MySQL/PostgreSQL descartáveis e credenciais isoladas no modo servidor. O sistema deverá recusar a execução quando não conseguir confirmar o isolamento; `APP_ENV=test`, sozinho, não será suficiente. Veja o [roadmap](ROADMAP_REFINAMENTO.md).
+
 ---
 
 ## 🛠️ Tecnologias Utilizadas
