@@ -23,7 +23,7 @@ const PORT = 3000;
 app.use(express.json({ limit: "2mb" }));
 app.use(
   "/ort-wasm",
-  express.static(path.join(process.cwd(), "node_modules/onnxruntime-web/dist"), {
+  express.static(path.join(process.cwd(), "node_modules", "onnxruntime-web", "dist"), {
     setHeaders: (res, filePath) => {
       if (filePath.endsWith(".mjs") || filePath.endsWith(".js")) {
         res.setHeader("Content-Type", "application/javascript; charset=utf-8");
@@ -41,6 +41,35 @@ app.get("/piper-wasm/piper_phonemize.js", (req, res) => {
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
   res.sendFile(filePath);
 });
+
+app.use(
+  "/piper-wasm",
+  express.static(path.join(process.cwd(), "public", "piper-wasm"), {
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith(".js") || filePath.endsWith(".mjs")) {
+        res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+      } else if (filePath.endsWith(".wasm")) {
+        res.setHeader("Content-Type", "application/wasm");
+      }
+    },
+  })
+);
+
+app.use(
+  "/models/hf",
+  express.static(path.join(process.cwd(), "local-models", "hf"), {
+    fallthrough: false,
+    setHeaders: (res) => {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    },
+  }),
+  (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    void _next;
+    res.status(err?.status || 404).json({
+      error: "Modelo TTS offline não encontrado em local-models/hf. Rode 'npm run setup:tts'.",
+    });
+  }
+);
 
 const ENV_KEY_MAP: Record<string, string> = {
   gemini: "GEMINI_API_KEY",

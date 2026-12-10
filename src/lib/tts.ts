@@ -1,4 +1,11 @@
 import { normalizePtBrForSpeech, phonemizePtBrWithEspeak } from './ptBrPhonemizer';
+import {
+  LOCAL_MODEL_FILES,
+  assertLocalModelAvailable,
+  installLocalModelRedirect,
+} from './localModels';
+
+installLocalModelRedirect();
 
 export type TTSPrimaryProvider = 'online' | 'kokoro' | 'piper';
 export type TTSFallbackProvider = 'none' | 'kokoro' | 'piper';
@@ -371,8 +378,8 @@ async function getPiperSession(
     voiceId: voiceId as any,
     wasmPaths: {
       onnxWasm: '/ort-wasm/',
-      piperData: `${piper.WASM_BASE}.data`,
-      piperWasm: `${piper.WASM_BASE}.wasm`,
+      piperData: '/piper-wasm/piper_phonemize.data',
+      piperWasm: '/piper-wasm/piper_phonemize.wasm',
     },
     progress: (p) => {
       if (p.url !== piper.INFERENCE_PROGRESS_URL && p.total > 0) {
@@ -610,6 +617,7 @@ async function playWithKokoro(
   sessionId: number,
   onStatus?: (msg: string | null) => void
 ): Promise<void> {
+  await assertLocalModelAvailable('Kokoro', LOCAL_MODEL_FILES.kokoro);
   const tts = await loadKokoro((msg) => {
     if (sessionId === activeSessionId) onStatus?.(msg);
   });
@@ -653,6 +661,7 @@ async function playWithPiper(
   sessionId: number,
   onStatus?: (msg: string | null) => void
 ): Promise<void> {
+  await assertLocalModelAvailable('Piper', LOCAL_MODEL_FILES.piper(voiceId));
   const session = await getPiperSession(voiceId, (msg) => {
     if (sessionId === activeSessionId) onStatus?.(msg);
   });

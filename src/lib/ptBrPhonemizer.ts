@@ -672,10 +672,9 @@ export function phonemizePtBr(rawText: string): string {
 }
 
 // --- Authentic eSpeak-NG (pt-BR) + Misaki EspeakG2P mapping for Kokoro-82M ---
-const PIPER_WASM_BASE =
-  'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize';
+const PIPER_WASM_BASE = '/piper-wasm/piper_phonemize';
 const PIPER_PTBR_CONFIG_URL =
-  'https://huggingface.co/diffusionstudio/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx.json';
+  '/models/hf/diffusionstudio/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx.json';
 
 // Exact Kokoro-82M v1.0 tokenizer.json vocabulary characters (115 tokens)
 const KOKORO_VOCAB_CHARS =
@@ -702,21 +701,13 @@ async function getIdToIpaMap(): Promise<Record<number, string>> {
   if (idToIpaMapPromise) return idToIpaMapPromise;
 
   idToIpaMapPromise = (async () => {
-    let jsonText: string;
-    try {
-      const cache = await caches.open('ctfl-phonemizer');
-      const cached = await cache.match(PIPER_PTBR_CONFIG_URL);
-      if (cached) {
-        jsonText = await cached.text();
-      } else {
-        const res = await fetch(PIPER_PTBR_CONFIG_URL);
-        if (!res.ok) throw new Error('Failed to load pt-BR phoneme map');
-        jsonText = await res.text();
-        await cache.put(PIPER_PTBR_CONFIG_URL, new Response(jsonText, { headers: res.headers }));
-      }
-    } catch {
-      const res = await fetch(PIPER_PTBR_CONFIG_URL);
-      jsonText = await res.text();
+    const res = await fetch(PIPER_PTBR_CONFIG_URL);
+    const jsonText = await res.text();
+    if (!res.ok || jsonText.trimStart().startsWith('<')) {
+      throw new Error(
+        `Mapa de fonemas pt-BR offline não encontrado (${PIPER_PTBR_CONFIG_URL}, HTTP ${res.status}). ` +
+          'Rode "npm run setup:tts" para baixar os modelos locais.'
+      );
     }
 
     const cfg = JSON.parse(jsonText);
