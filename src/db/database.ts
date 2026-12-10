@@ -1,12 +1,15 @@
 import initSqlJs from 'sql.js';
 import path from 'path';
 import fs from 'fs';
+import type { Database, DatabaseWriteResult } from './contracts';
+import { applyMigrations } from './migrations';
 
-let db: any = null;
+let db: SqlJsWrapper | null = null;
 let SQL: any = null;
 let dbPath = '';
+let databasePromise: Promise<SqlJsWrapper> | null = null;
 
-class SqlJsWrapper {
+class SqlJsWrapper implements Database {
   private database: any;
 
   constructor(database: any) {
@@ -35,7 +38,7 @@ class SqlJsWrapper {
     return rows;
   }
 
-  async run(sql: string, params: any[] = []): Promise<{ changes: number; lastID: number }> {
+  async run(sql: string, params: any[] = []): Promise<DatabaseWriteResult> {
     const stmt = this.database.prepare(sql);
     stmt.bind(params);
     stmt.step();
@@ -56,6 +59,7 @@ class SqlJsWrapper {
 }
 
 function saveDbToFile(database: any) {
+  if (!dbPath) return;
   try {
     const data = database.export();
     const buffer = Buffer.from(data);
@@ -65,17 +69,26 @@ function saveDbToFile(database: any) {
   }
 }
 
-export async function getDatabase() {
-  if (db) return db;
+export function getDatabase(): Promise<Database> {
+  if (!databasePromise) {
+    databasePromise = initializeDatabase().catch((error) => {
+      db = null;
+      databasePromise = null;
+      throw error;
+    });
+  }
+  return databasePromise;
+}
 
+async function initializeDatabase(): Promise<SqlJsWrapper> {
   if (!SQL) {
     SQL = await initSqlJs();
   }
 
-  dbPath = path.join(process.cwd(), 'mentor_ctfl.db');
+  dbPath = process.env.APP_ENV === 'test' ? '' : path.join(process.cwd(), 'mentor_ctfl.db');
   let rawDb: any;
 
-  if (fs.existsSync(dbPath)) {
+  if (dbPath && fs.existsSync(dbPath)) {
     const fileBuffer = fs.readFileSync(dbPath);
     rawDb = new SQL.Database(fileBuffer);
   } else {
@@ -150,5 +163,6 @@ export async function getDatabase() {
     );
   `);
 
+  await applyMigrations(db);
   return db;
 }

@@ -12,12 +12,12 @@ O propósito continua sendo apoiar a preparação para CTFL com estudo, revisão
 
 ## Estado e prioridades
 
-**Estado atual:** levantamento e planejamento em andamento; as funcionalidades deste roadmap ainda não foram implementadas nem validadas. Os detalhes e critérios por área estão nas seções seguintes.
+**Estado atual:** implementação inicial em andamento. A suíte inicial executa o adaptador SQLite atual em memória; os demais itens não marcados continuam planejados. Os detalhes e critérios por área estão nas seções seguintes.
 
 | Prioridade | Entrega | Dependência principal | Estado |
 | --- | --- | --- | --- |
-| P0 | Preservar referência do estado atual no Git, definir decisões críticas e criar testes isolados | Escolhas de autenticação, persistência e recuperação | Pendente |
-| P1 | Base de dados, migrations, backup, restauração e importação legada | P0 | Pendente |
+| P0 | Preservar referência do estado atual no Git, definir decisões críticas e criar testes isolados | Escolhas de autenticação, persistência e recuperação | Em andamento: testes iniciais SQLite em memória |
+| P1 | Base de dados, migrations, backup, restauração e importação legada | P0 | Em andamento: migrations base (schema_migrations) no SQLite |
 | P2 | Contas, isolamento de usuários, privacidade e proteção de credenciais | P0 e P1 | Pendente |
 | P3 | IDs estáveis, conteúdo e progresso versionados | P1 e P2 | Pendente |
 | P4 | Importação de syllabus por PDF, prévia e publicação autorizada | P2 e P3 | Pendente |
@@ -60,7 +60,7 @@ Cada entrega deve ter testes e validação próprios, incluindo proteção dos d
 - [ ] Criar assistente de primeiro acesso pessoal para orientar configuração local, criação do SQLite, proteção de dados e backups, sem instalação ou configuração de um servidor de banco.
 - [ ] Após configuração, validar acesso e aplicar migrations pendentes; informar falhas sem substituir bancos existentes. Proteger os dados de conexão da hospedagem fora do próprio banco, conforme a seção de configurações sem `.env`.
 - [ ] Testar PostgreSQL e MySQL com instâncias ou bancos descartáveis e credenciais sem acesso a dados reais; testar SQLite com arquivo temporário isolado. Impedir que testes apaguem dados pessoais ou de produção.
-- [ ] Fazer o comando de testes definir `APP_ENV=test` somente durante sua execução, sem depender de arquivo `.env`, em Windows e Linux. Recusar execução se o isolamento do banco não for confirmado; a variável, sozinha, não é uma proteção suficiente.
+- [ ] Ampliar o comando de testes que define `APP_ENV=test` para validar isolamento em todos os futuros adaptadores e plataformas; o adaptador SQLite atual usa memória em modo de teste, mas a variável, sozinha, não protege serviços externos nem outros arquivos.
 - [ ] Modelar conteúdo compartilhado e dados privados, com chaves, índices, restrições e transações; acrescentar `user_id` e validação de acesso às entidades pessoais.
 - [ ] Adotar migrations versionadas para criar um banco novo e aplicar somente alterações pendentes. Executar migrations uma vez por implantação, sob controle de concorrência; em falha, não colocar a nova versão em operação.
 - [ ] Separar produção, homologação e testes por bancos e credenciais independentes. Testes usam banco descartável e não recebem acesso ao banco de produção.
