@@ -103,8 +103,9 @@ O projeto já tem testes isolados do banco local real:
 npm test
 ```
 
-- O runner configura `APP_ENV=test`.
-- Em teste, o DB roda em memória (sql.js) e não toca no `mentor_ctfl.db`.
+- O runner configura `APP_ENV=test` automaticamente.
+- Em teste, o DB usa um arquivo dedicado em `./.tmp/mentor_ctfl.test.db`.
+- Você pode controlar com `TEST_DB_PATH` e `RESET_TEST_DB`.
 
 ---
 
