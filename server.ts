@@ -21,6 +21,7 @@ import {
   getImportJob,
   saveExtractedJson,
 } from "./src/services/syllabusImportService";
+import { validateExtractedDoc } from "./src/services/syllabusValidation";
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -408,9 +409,9 @@ app.get('/api/admin/syllabus/preview/:jobId', async (req, res) => {
     if (!job.extractedJson) return res.status(400).json({ error: 'Job sem JSON extraído.' });
 
     const parsed = JSON.parse(job.extractedJson);
-    const ok = Boolean(parsed?.version) && Array.isArray(parsed?.items);
+    const { preview } = validateExtractedDoc(parsed);
 
-    res.json({ success: true, ok, jobId, version: parsed?.version ?? null, itemCount: parsed?.items?.length ?? 0 });
+    res.json({ success: true, jobId, preview });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -420,8 +421,18 @@ app.post('/api/admin/syllabus/apply/:jobId', async (req, res) => {
   try {
     const { jobId } = req.params;
     const db = await getDatabase();
+    const job = await getImportJob(db, jobId);
+    if (!job) return res.status(404).json({ error: 'Job não encontrado.' });
+    if (!job.extractedJson) return res.status(400).json({ error: 'Job sem JSON extraído.' });
+
+    const parsed = JSON.parse(job.extractedJson);
+    const { doc, preview } = validateExtractedDoc(parsed);
+    if (!doc) {
+      return res.status(400).json({ error: 'JSON extraído inválido.', preview });
+    }
+
     const result = await applySyllabusImport(db, jobId);
-    res.json({ success: true, ...result });
+    res.json({ success: true, preview, ...result });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
