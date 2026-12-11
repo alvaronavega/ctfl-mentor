@@ -352,26 +352,26 @@ export const SCREEN_HELP_GUIDES: Record<HelpScreenId, ScreenHelpGuide> = {
     screenLabel: 'Configurações',
     title: 'Guia Detalhado das Configurações',
     overview:
-      'Aqui você controla o motor de IA (online ou local), o cofre seguro de chaves no .env, os PDFs da Base de Conhecimento (RAG) e todas as opções de voz em português.',
+      'Aqui você controla o motor de IA (online ou local), documentos da Base de Conhecimento (RAG) e todas as opções de voz em português. O cadastro de chaves de API e o envio de e-mails/validações dependem do modo de execução e podem não estar disponíveis nesta versão.',
     sections: [
       {
         title: 'Aba 1 · Provedor & IA',
         summary: 'Configure qual inteligência artificial gera aulas inéditas, respostas online e simulados personalizados:',
         items: [
           {
-            name: 'Provedor Ativo (Cérebro): gemini / openai / openrouter / custom / ollama / local',
+            name: 'Provedor Ativo (IA): offline / openai / openrouter / custom / ollama / local',
             description:
-              'Alterna entre APIs em nuvem (Gemini, OpenAI, OpenRouter, provedor compatível OpenAI) e execução 100% local (Ollama ou modelo GGUF via llama.cpp). Cada provedor guarda seu próprio perfil de URL e modelo no SQLite.',
+              'Alterna entre APIs em nuvem (OpenAI, OpenRouter ou provedor compatível OpenAI) e execução 100% local (Ollama ou modelo GGUF via llama.cpp). Cada provedor guarda seu próprio perfil de URL e modelo no SQLite.',
           },
           {
             name: 'Base URL (API)',
             description:
-              'Endereço da API do provedor. Para Gemini oficial, deixe vazio para usar o SDK padrão; para Ollama local, use http://localhost:11434; para provedores customizados/LM Studio, informe o endpoint /v1.',
+              'Endereço da API do provedor. Para Ollama local, use http://localhost:11434; para provedores compatíveis OpenAI, informe o endpoint /v1.',
           },
           {
             name: 'Modelo Selecionado e Carregar Modelos Disponíveis',
             description:
-              'Escolha um dos presets recomendados (no Gemini) ou clique em "Carregar Modelos Disponíveis" para consultar os modelos da Base URL configurada (ideal para Ollama e servidores locais).',
+              'Escolha um modelo ou clique em "Carregar Modelos Disponíveis" para consultar os modelos da Base URL configurada (ideal para Ollama e servidores locais).',
           },
           {
             name: 'Modo "local" (llama.cpp / GGUF)',
@@ -384,10 +384,10 @@ export const SCREEN_HELP_GUIDES: Record<HelpScreenId, ScreenHelpGuide> = {
               'Grava a escolha de provedor, URL e modelo no banco SQLite local. "Resetar Padrão" restaura os valores iniciais recomendados.',
           },
           {
-            name: 'Cofre Multi-Provedores (.env)',
+            name: 'Chaves de API',
             description:
-              'Permite gravar simultaneamente GEMINI_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY e CUSTOM_AI_API_KEY direto no arquivo .env do servidor — nada fica salvo no navegador. Use "Reler .env" após editar o arquivo manualmente ou a lixeira para remover uma chave.',
-            tip: 'Mesmo sem nenhuma chave no .env, o sistema funciona em Modo Offline com todas as 22 lições, simulados e tutor local.',
+              'Permite configurar chaves de API para provedores online quando o modo de execução suportar isso. Nesta versão, as chaves podem depender de configuração externa e podem não ser editáveis pela interface.',
+            tip: 'Mesmo sem nenhuma chave, o sistema funciona em Modo Offline com todas as 22 lições e recursos locais disponíveis.',
           },
         ],
       },
