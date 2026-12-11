@@ -27,9 +27,11 @@ jobs:
         run: |
           node scripts/download-tts-models.mjs
           node scripts/make-pack.mjs
+          node scripts/make-assets-manifest.mjs
 
-      - name: Upload asset to release
+      - name: Upload assets to release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release upload "${{ github.event.release.tag_name }}" packs/tts-pack.tar.gz --clobber
+          gh release upload "${{ github.event.release.tag_name }}" packs/assets-manifest.json --clobber

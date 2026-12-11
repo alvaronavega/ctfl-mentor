@@ -1150,12 +1150,14 @@ async function startServer() {
   }
 
   try {
-    const packUrl = typeof process.env.TTS_PACK_URL === 'string' ? process.env.TTS_PACK_URL.trim() : '';
-    const expected = typeof process.env.TTS_PACK_SHA256 === 'string' ? process.env.TTS_PACK_SHA256.trim() : '';
+    const manifestUrl =
+      typeof process.env.ASSETS_MANIFEST_URL === 'string' ? process.env.ASSETS_MANIFEST_URL.trim() : '';
+
     await ensureTtsPackInstalled({
       projectRoot: process.cwd(),
-      packUrl: packUrl || undefined,
-      expectedSha256: expected || undefined,
+      appVersion: process.env.npm_package_version || '0.0.0',
+      assetsManifestUrl: manifestUrl || undefined,
+      packId: 'tts-pack',
     });
   } catch (err) {
     console.error('Failed to install TTS pack:', err);

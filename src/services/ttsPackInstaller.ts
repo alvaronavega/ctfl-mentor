@@ -2,11 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import type { AssetsManifestV1 } from './assetsManifest';
+import { isAssetsManifestV1, pickCompatiblePack } from './assetsManifestClient';
 
 export type EnsureTtsPackInstalledArgs = {
   projectRoot: string;
-  packUrl?: string;
-  expectedSha256?: string;
+  appVersion: string;
+  assetsManifestUrl?: string;
+  packId?: string;
 };
 
 function normalizeSha256(x: string) {
@@ -24,29 +27,44 @@ function hasTtsModelsInstalled(projectRoot: string): boolean {
   return fs.existsSync(kokoro) && fs.existsSync(piper);
 }
 
+async function fetchManifest(url: string): Promise<AssetsManifestV1> {
+  const res = await fetch(url, { redirect: 'follow' });
+  if (!res.ok) throw new Error(`Falha ao baixar assets-manifest: HTTP ${res.status}`);
+  const data = (await res.json()) as any;
+  if (!isAssetsManifestV1(data)) throw new Error('assets-manifest inválido');
+  return data;
+}
+
 export async function ensureTtsPackInstalled({
   projectRoot,
-  packUrl,
-  expectedSha256,
-}: EnsureTtsPackInstalledArgs): Promise<{ installed: boolean; sha256?: string }> {
+  appVersion,
+  assetsManifestUrl,
+  packId = 'tts-pack',
+}: EnsureTtsPackInstalledArgs): Promise<{ installed: boolean; sha256?: string; packUrl?: string }> {
   if (hasTtsModelsInstalled(projectRoot)) return { installed: false };
-  if (!packUrl) return { installed: false };
+  if (!assetsManifestUrl) return { installed: false };
+
+  const manifest = await fetchManifest(assetsManifestUrl);
+  const pack = pickCompatiblePack({ manifest, packId, appVersion });
+  if (!pack) {
+    throw new Error(`Nenhum pack compatível encontrado para ${packId} (app ${appVersion}).`);
+  }
 
   const tmpDir = path.join(projectRoot, '.tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
-  const tmpPack = path.join(tmpDir, `tts-pack-${Date.now()}-${crypto.randomUUID()}.tar.gz`);
+  const tmpPack = path.join(tmpDir, `${packId}-${Date.now()}-${crypto.randomUUID()}.tar.gz`);
 
-  const res = await fetch(packUrl, { redirect: 'follow' });
+  const res = await fetch(pack.url, { redirect: 'follow' });
   if (!res.ok || !res.body) {
-    throw new Error(`Falha ao baixar TTS pack: HTTP ${res.status}`);
+    throw new Error(`Falha ao baixar pack ${packId}: HTTP ${res.status}`);
   }
   const ab = await res.arrayBuffer();
   fs.writeFileSync(tmpPack, Buffer.from(ab));
 
   const sha256 = sha256File(tmpPack);
-  if (expectedSha256 && normalizeSha256(sha256) !== normalizeSha256(expectedSha256)) {
+  if (pack.sha256 && normalizeSha256(sha256) !== normalizeSha256(pack.sha256)) {
     fs.rmSync(tmpPack, { force: true });
-    throw new Error(`SHA256 do TTS pack não confere. esperado=${expectedSha256} atual=${sha256}`);
+    throw new Error(`SHA256 do pack não confere. esperado=${pack.sha256} atual=${sha256}`);
   }
 
   const dest = path.join(projectRoot, 'local-models');
@@ -58,5 +76,5 @@ export async function ensureTtsPackInstalled({
     fs.rmSync(tmpPack, { force: true });
   }
 
-  return { installed: true, sha256 };
+  return { installed: true, sha256, packUrl: pack.url };
 }
