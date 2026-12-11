@@ -12,21 +12,12 @@ import { PDFParse } from "pdf-parse";
 import multer from "multer";
 import fs from "fs";
 import { execSync } from "child_process";
+import crypto from "node:crypto";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { runLocalInference } from "./src/lib/localLlama";
-import {
-  applySyllabusImport,
-  createSyllabusImportJob,
-  getImportJob,
-  saveExtractedJson,
-} from "./src/services/syllabusImportService";
-import { validateExtractedDoc } from "./src/services/syllabusValidation";
 import { assertAdminRouteAllowed, getAuthModeFromServerEnv } from "./src/auth/admin";
-import {
-  computeVersionFingerprint,
-  getActiveSyllabusVersionId,
-  publishSyllabusVersion,
-} from "./src/services/syllabusPublishService";
+import { registerServerPlugins } from "./src/plugins/pluginManager";
+import { installPluginPack } from "./src/plugins/pluginInstaller";
 
 const AUTH_MODE = getAuthModeFromServerEnv();
 
@@ -357,119 +348,46 @@ app.post("/api/pdf/extract", upload.single('file'), async (req, res) => {
   }
 });
 
-// --- Admin: Syllabus Import (skeleton) ---
-app.post('/api/admin/syllabus/import', upload.single('file'), async (req, res) => {
+// --- Plugins (admin features are optional) ---
+app.get('/api/plugins', async (_req, res) => {
+  try {
+    const { loadInstalledPlugins } = await import('./src/plugins/pluginLoader');
+    const plugins = loadInstalledPlugins({ projectRoot: process.cwd() });
+    res.json({
+      success: true,
+      plugins: plugins.map((p) => ({ id: p.id, kind: p.kind, title: p.title, version: p.version })),
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/plugins/install', upload.single('file'), async (req, res) => {
   try {
     assertAdminRouteAllowed(null, AUTH_MODE);
     if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
-    const parser = new PDFParse({ data: req.file.buffer });
-    const data = await parser.getText();
-    await parser.destroy();
 
-    const db = await getDatabase();
-    const job = await createSyllabusImportJob(db, {
-      pdfName: req.file.originalname,
-      pdfBytes: req.file.buffer,
-      extractedText: data.text,
-    });
-    res.json({ success: true, job });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
+    const sha256 = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
+    const expectedSha256 = typeof req.body?.sha256 === 'string' ? req.body.sha256 : undefined;
 
-app.post('/api/admin/syllabus/extract/:jobId', async (req, res) => {
-  try {
-    assertAdminRouteAllowed(null, AUTH_MODE);
-    const { jobId } = req.params;
-    const { provider, model } = req.body || {};
+    const tmpDir = path.join(process.cwd(), '.tmp');
+    if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir);
+    const tmpPack = path.join(tmpDir, `plugin-${Date.now()}-${crypto.randomUUID()}.tar.gz`);
+    fs.writeFileSync(tmpPack, req.file.buffer);
 
-    const db = await getDatabase();
-    const job = await getImportJob(db, jobId);
-    if (!job) return res.status(404).json({ error: 'Job não encontrado.' });
-    if (!job.extractedText) return res.status(400).json({ error: 'Job sem texto extraído.' });
-
-    const resolvedProvider = typeof provider === 'string' ? provider : 'openai';
-    const resolvedModel = typeof model === 'string' && model.trim() ? model.trim() : 'gpt-4o-mini';
-
-    const extractedJson = await (await import('./src/services/aiExtractors')).extractSyllabusJson({
-      provider: resolvedProvider as any,
-      model: resolvedModel,
-      extractedText: job.extractedText,
+    const installed = installPluginPack({
+      projectRoot: process.cwd(),
+      packFilePath: tmpPack,
+      expectedSha256,
     });
 
-    const saved = await saveExtractedJson(db, jobId, extractedJson as any, {
-      provider: resolvedProvider,
-      model: resolvedModel,
+    fs.rmSync(tmpPack, { force: true });
+
+    res.json({
+      success: true,
+      sha256,
+      plugin: { id: installed.id, kind: installed.kind, title: installed.title, version: installed.version },
     });
-
-    res.json({ success: true, job: saved });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.get('/api/admin/syllabus/preview/:jobId', async (req, res) => {
-  try {
-    assertAdminRouteAllowed(null, AUTH_MODE);
-    const { jobId } = req.params;
-    const db = await getDatabase();
-    const job = await getImportJob(db, jobId);
-    if (!job) return res.status(404).json({ error: 'Job não encontrado.' });
-    if (!job.extractedJson) return res.status(400).json({ error: 'Job sem JSON extraído.' });
-
-    const parsed = JSON.parse(job.extractedJson);
-    const { preview } = validateExtractedDoc(parsed);
-
-    res.json({ success: true, jobId, preview });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.post('/api/admin/syllabus/apply/:jobId', async (req, res) => {
-  try {
-    assertAdminRouteAllowed(null, AUTH_MODE);
-    const { jobId } = req.params;
-    const db = await getDatabase();
-    const job = await getImportJob(db, jobId);
-    if (!job) return res.status(404).json({ error: 'Job não encontrado.' });
-    if (!job.extractedJson) return res.status(400).json({ error: 'Job sem JSON extraído.' });
-
-    const parsed = JSON.parse(job.extractedJson);
-    const { doc, preview } = validateExtractedDoc(parsed);
-    if (!doc) {
-      return res.status(400).json({ error: 'JSON extraído inválido.', preview });
-    }
-
-    const result = await applySyllabusImport(db, jobId);
-    const fingerprint = await computeVersionFingerprint(db, result.versionId);
-
-    res.json({ success: true, preview, fingerprint, ...result });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.get('/api/admin/syllabus/active', async (_req, res) => {
-  try {
-    assertAdminRouteAllowed(null, AUTH_MODE);
-    const db = await getDatabase();
-    const activeId = await getActiveSyllabusVersionId(db);
-    res.json({ success: true, activeVersionId: activeId });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.post('/api/admin/syllabus/publish/:versionId', async (req, res) => {
-  try {
-    assertAdminRouteAllowed(null, AUTH_MODE);
-    const { versionId } = req.params;
-    const db = await getDatabase();
-    const result = await publishSyllabusVersion(db, versionId);
-    const fingerprint = await computeVersionFingerprint(db, versionId);
-    res.json({ success: true, fingerprint, ...result });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -1219,6 +1137,16 @@ async function startServer() {
     await seedKnowledge();
   } catch (err) {
     console.error("Failed to seed knowledge base:", err);
+  }
+
+  try {
+    await registerServerPlugins({
+      app,
+      projectRoot: process.cwd(),
+      authMode: AUTH_MODE,
+    });
+  } catch (err) {
+    console.error('Failed to register server plugins:', err);
   }
 
   if (process.env.NODE_ENV !== "production") {

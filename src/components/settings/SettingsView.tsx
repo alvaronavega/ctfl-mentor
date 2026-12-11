@@ -4,9 +4,10 @@ import { motion, AnimatePresence } from 'motion/react';
 import { VoiceSettings } from './VoiceSettings';
 import { KnowledgeManager } from './KnowledgeManager';
 import { AudioSettings } from './AudioSettings';
+import { SyllabusSettings } from './SyllabusSettings';
 import { ScreenHelpModal } from '../common/ScreenHelpModal';
 
-type SettingsTab = 'ai' | 'knowledge' | 'voice';
+type SettingsTab = 'ai' | 'knowledge' | 'voice' | 'syllabus';
 
 export default function SettingsView() {
   const [activeTab, setActiveTab] = React.useState<SettingsTab>('ai');
@@ -16,6 +17,7 @@ export default function SettingsView() {
     { id: 'ai', label: 'Provedor & IA', icon: Cpu },
     { id: 'knowledge', label: 'Knowledge Base', icon: Database },
     { id: 'voice', label: 'Voz & Áudio', icon: Volume2 },
+    { id: 'syllabus', label: 'Syllabus', icon: Database },
   ];
 
   return (
@@ -26,7 +28,7 @@ export default function SettingsView() {
             Configurações
           </h2>
           <p className="text-slate-400 text-xs sm:text-sm">
-            Gerencie provedores de IA, chaves no .env, Knowledge Base e síntese de voz pt-BR.
+            Gerencie provedores de IA, Knowledge Base, síntese de voz pt-BR e importação do syllabus.
           </p>
         </div>
 
@@ -73,6 +75,7 @@ export default function SettingsView() {
             {activeTab === 'ai' && <VoiceSettings />}
             {activeTab === 'knowledge' && <KnowledgeManager />}
             {activeTab === 'voice' && <AudioSettings />}
+            {activeTab === 'syllabus' && <SyllabusSettings />}
           </motion.div>
         </AnimatePresence>
       </div>

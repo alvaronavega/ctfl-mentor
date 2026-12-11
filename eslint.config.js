@@ -7,7 +7,7 @@ import globals from 'globals';
 
 export default [
   {
-    ignores: ['dist', 'public/piper-wasm'],
+    ignores: ['dist', 'public/piper-wasm', 'plugins'],
   },
   js.configs.recommended,
   {

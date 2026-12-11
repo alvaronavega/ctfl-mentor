@@ -9,7 +9,7 @@ import {
 interface ScreenHelpModalProps {
   isOpen: boolean;
   screenId: HelpScreenId;
-  initialSettingsTab?: 'ai' | 'knowledge' | 'voice';
+  initialSettingsTab?: 'ai' | 'knowledge' | 'voice' | 'syllabus';
   onClose: () => void;
 }
 
@@ -34,6 +34,7 @@ export const ScreenHelpModal = ({
   const [selectedSettingsSectionIdx, setSelectedSettingsSectionIdx] = React.useState<number>(() => {
     if (initialSettingsTab === 'knowledge') return 1;
     if (initialSettingsTab === 'voice') return 2;
+    if (initialSettingsTab === 'syllabus') return 3;
     return 0;
   });
 

@@ -36,6 +36,16 @@ test.txt
 public/assets/aistudio/
 .aistudio/
 
+# Local-only graph indexing
+.graphify/
+
+# Runtime temp
+.tmp/
+
+# Installed plugins (keep plugins/README.md)
+plugins/*
+!plugins/README.md
+
 # OS & editor files
 .DS_Store
 Thumbs.db
