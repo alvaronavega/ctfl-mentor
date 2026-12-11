@@ -14,7 +14,6 @@ import fs from "fs";
 import { execSync } from "child_process";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { runLocalInference } from "./src/lib/localLlama";
-import { buildSyllabusExtractPrompt } from "./src/lib/syllabusImportPrompt";
 import {
   applySyllabusImport,
   createSyllabusImportJob,
@@ -380,21 +379,21 @@ app.post('/api/admin/syllabus/extract/:jobId', async (req, res) => {
     if (!job) return res.status(404).json({ error: 'Job não encontrado.' });
     if (!job.extractedText) return res.status(400).json({ error: 'Job sem texto extraído.' });
 
-    const prompt = buildSyllabusExtractPrompt(job.extractedText);
-    // Placeholder: for now, reuse existing generateContent proxy by calling the client-facing helper is not available here.
-    // We'll wire provider/model selection to the unified AI client next.
-    const extracted = {
-      version: 'unknown',
-      items: [],
-      note: 'extract step not wired yet',
-    };
+    const resolvedProvider = typeof provider === 'string' ? provider : 'openai';
+    const resolvedModel = typeof model === 'string' && model.trim() ? model.trim() : 'gpt-4o-mini';
 
-    const saved = await saveExtractedJson(db, jobId, extracted as any, {
-      provider: typeof provider === 'string' ? provider : undefined,
-      model: typeof model === 'string' ? model : undefined,
+    const extractedJson = await (await import('./src/services/aiExtractors')).extractSyllabusJson({
+      provider: resolvedProvider as any,
+      model: resolvedModel,
+      extractedText: job.extractedText,
     });
 
-    res.json({ success: true, promptPreview: prompt.slice(0, 800), job: saved });
+    const saved = await saveExtractedJson(db, jobId, extractedJson as any, {
+      provider: resolvedProvider,
+      model: resolvedModel,
+    });
+
+    res.json({ success: true, job: saved });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
