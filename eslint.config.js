@@ -7,7 +7,7 @@ import globals from 'globals';
 
 export default [
   {
-    ignores: ['dist', 'public/piper-wasm', 'plugins'],
+    ignores: ['dist', 'public/piper-wasm', 'plugins', 'scripts/make-pack.mjs'],
   },
   js.configs.recommended,
   {

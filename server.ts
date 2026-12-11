@@ -17,6 +17,7 @@ import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { runLocalInference } from "./src/lib/localLlama";
 import { assertAdminRouteAllowed, getAuthModeFromServerEnv } from "./src/auth/admin";
 import { registerLocalAuthRoutes } from "./src/services/localAuthApi";
+import { ensureTtsPackInstalled } from "./src/services/ttsPackInstaller";
 import { registerServerPlugins } from "./src/plugins/pluginManager";
 import { installPluginPack } from "./src/plugins/pluginInstaller";
 
@@ -1146,6 +1147,18 @@ async function startServer() {
     await seedKnowledge();
   } catch (err) {
     console.error("Failed to seed knowledge base:", err);
+  }
+
+  try {
+    const packUrl = typeof process.env.TTS_PACK_URL === 'string' ? process.env.TTS_PACK_URL.trim() : '';
+    const expected = typeof process.env.TTS_PACK_SHA256 === 'string' ? process.env.TTS_PACK_SHA256.trim() : '';
+    await ensureTtsPackInstalled({
+      projectRoot: process.cwd(),
+      packUrl: packUrl || undefined,
+      expectedSha256: expected || undefined,
+    });
+  } catch (err) {
+    console.error('Failed to install TTS pack:', err);
   }
 
   try {
