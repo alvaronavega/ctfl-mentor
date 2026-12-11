@@ -15,7 +15,12 @@ if (files.length === 0) throw new Error('Nenhum teste encontrado.');
 
 const result = spawnSync(process.execPath, ['--import', 'tsx', '--test', ...files], {
   cwd: projectRoot,
-  env: { ...process.env, APP_ENV: 'test' },
+  env: {
+    ...process.env,
+    APP_ENV: 'test',
+    TEST_DB_PATH: process.env.TEST_DB_PATH || path.join(projectRoot, '.tmp', 'mentor_ctfl.test.db'),
+    RESET_TEST_DB: process.env.RESET_TEST_DB || '1',
+  },
   stdio: 'inherit',
 });
 

@@ -131,8 +131,26 @@ export function writeFileAtomically(targetPath: string, data: Buffer): void {
   const tmpPath = path.join(dir, tmpName);
 
   fs.writeFileSync(tmpPath, data);
-  fs.renameSync(tmpPath, targetPath);
+  try {
+    if (!fs.existsSync(targetPath)) {
+      fs.renameSync(tmpPath, targetPath);
+      return;
+    }
+
+    // Fallback for Windows locks: write directly.
+    // (Atomicity is best-effort in this environment.)
+    fs.writeFileSync(targetPath, fs.readFileSync(tmpPath));
+    fs.unlinkSync(tmpPath);
+  } catch (err: any) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
 }
+
 
 export function createDbBackupIfExists(sourcePath: string, backupDirectory: string): string | null {
   if (!fs.existsSync(sourcePath)) return null;

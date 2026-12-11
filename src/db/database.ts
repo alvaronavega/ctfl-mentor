@@ -63,8 +63,13 @@ let hasBackedUpDbFile = false;
 function saveDbToFile(database: any) {
   if (!dbPath) return;
   try {
+    const isTest = process.env.APP_ENV === 'test';
+
     if (!hasBackedUpDbFile && fs.existsSync(dbPath)) {
-      createDbBackupIfExists(dbPath, path.join(process.cwd(), 'backups'));
+      // Avoid backups in tests to reduce file locking on Windows.
+      if (!isTest) {
+        createDbBackupIfExists(dbPath, path.join(process.cwd(), 'backups'));
+      }
       hasBackedUpDbFile = true;
     }
 
@@ -92,9 +97,34 @@ async function initializeDatabase(): Promise<SqlJsWrapper> {
     SQL = await initSqlJs();
   }
 
-  dbPath = process.env.APP_ENV === 'test' ? '' : path.join(process.cwd(), 'mentor_ctfl.db');
+  const isTest = process.env.APP_ENV === 'test';
+  const testDbPath = path.join(process.cwd(), '.tmp', 'mentor_ctfl.test.db');
+  const configuredTestDbPath = typeof process.env.TEST_DB_PATH === 'string' ? process.env.TEST_DB_PATH.trim() : '';
+
+  dbPath = isTest
+    ? (configuredTestDbPath || testDbPath)
+    : path.join(process.cwd(), 'mentor_ctfl.db');
+
   hasBackedUpDbFile = false;
   let rawDb: any;
+
+  if (isTest) {
+    // Ensure test db directory exists
+    try {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    } catch {
+      // ignore
+    }
+
+    const reset = String(process.env.RESET_TEST_DB || '').trim();
+    if (reset === '1' || reset.toLowerCase() === 'true') {
+      try {
+        if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath);
+      } catch {
+        // ignore
+      }
+    }
+  }
 
   if (dbPath && fs.existsSync(dbPath)) {
     const fileBuffer = fs.readFileSync(dbPath);
