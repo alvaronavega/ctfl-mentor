@@ -401,20 +401,20 @@ export async function generateContent(
     return data.text;
   }
 
-  // Gemini route (server resolves GEMINI_API_KEY from .env)
+  // Provider-native route (server resolves provider key from .env)
   if (settings.provider === 'gemini' && !settings.baseUrl) {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers['x-gemini-api-key'] = apiKey;
+    if (apiKey) headers['x-provider-api-key'] = apiKey;
 
-    const response = await fetch('/api/gemini/generate', {
+    const response = await fetch('/api/ai/provider/generate', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ prompt, config, model }),
+      body: JSON.stringify({ prompt, config, model, provider: settings.provider }),
     });
 
-    const data = await readJsonResponse(response, 'Falha na comunicação com o Gemini', {
-      endpoint: '/api/gemini/generate',
-      provider: 'gemini',
+    const data = await readJsonResponse(response, 'Falha na comunicação com o provedor de IA', {
+      endpoint: '/api/ai/provider/generate',
+      provider: settings.provider,
       model,
     });
     return data.text;
@@ -460,10 +460,6 @@ export async function generateContent(
   return data.choices?.[0]?.message?.content || data.text || '';
 }
 
-export function getGeminiKey(): string | null {
-  return cachedEnvKeyStatus.gemini?.configured ? 'env' : null;
-}
-
-export function hasCustomKey(): boolean {
-  return Boolean(cachedEnvKeyStatus.gemini?.configured);
+export function hasProviderKeyConfigured(provider: RemoteKeyProvider): boolean {
+  return Boolean(cachedEnvKeyStatus[provider]?.configured);
 }

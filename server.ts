@@ -1042,14 +1042,14 @@ function isTransientGeminiError(status: number, message: string): boolean {
   );
 }
 
-app.post("/api/gemini/generate", async (req, res) => {
+app.post("/api/ai/provider/generate", async (req, res) => {
   try {
-    const { prompt, config, model = "gemini-4-hydrogen" } = req.body;
-    const clientApiKey = req.headers['x-gemini-api-key'] as string;
-    const apiKey = (clientApiKey && clientApiKey.trim()) || getEffectiveEnvValue("GEMINI_API_KEY");
+    const { prompt, config, model = "gemini-4-hydrogen", provider = "gemini" } = req.body;
+    const clientApiKey = req.headers['x-provider-api-key'] as string;
+    const apiKey = (clientApiKey && clientApiKey.trim()) || (provider === 'gemini' ? getEffectiveEnvValue("GEMINI_API_KEY") : '');
 
     if (!apiKey) {
-      return res.status(400).json({ error: "Chave Gemini não configurada no arquivo .env." });
+      return res.status(400).json({ error: "Chave do provedor não configurada." });
     }
 
     const rawModel = typeof model === "string" ? model.trim().replace(/^models\//, "") : "";
