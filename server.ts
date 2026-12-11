@@ -16,6 +16,7 @@ import crypto from "node:crypto";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { runLocalInference } from "./src/lib/localLlama";
 import { assertAdminRouteAllowed, getAuthModeFromServerEnv } from "./src/auth/admin";
+import { registerLocalAuthRoutes } from "./src/services/localAuthApi";
 import { registerServerPlugins } from "./src/plugins/pluginManager";
 import { installPluginPack } from "./src/plugins/pluginInstaller";
 
@@ -27,6 +28,7 @@ const app = express();
 const PORT = 3000;
 
 app.use(express.json({ limit: "2mb" }));
+registerLocalAuthRoutes(app);
 app.use(
   "/ort-wasm",
   express.static(path.join(process.cwd(), "node_modules", "onnxruntime-web", "dist"), {
@@ -165,7 +167,14 @@ function updateEnvFile(updates: Record<string, string | null>): void {
 }
 
 // --- APP SETTINGS (SQLite) & ENV KEY MANAGEMENT (.env) ---
-const ALLOWED_SETTING_KEYS = new Set(["local_user", "ai_settings", "tts_settings", "tutor_preferences"]);
+const ALLOWED_SETTING_KEYS = new Set([
+  "local_user",
+  "ai_settings",
+  "tts_settings",
+  "tutor_preferences",
+  "auth_user_v1",
+  "auth_session_v1",
+]);
 
 app.get("/api/db/settings", async (req, res) => {
   try {
