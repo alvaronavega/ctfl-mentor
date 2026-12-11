@@ -25,7 +25,7 @@ import {
 } from './services/storeService';
 import { RefreshCw, AlertCircle, BookOpen, BrainCircuit, Volume2, ArrowRight, Sparkles } from 'lucide-react';
 import { CurriculumView } from './components/study/CurriculumView';
-import { generateLessonContent } from './lib/gemini';
+import { generateLessonContent } from './lib/aiContent';
 import { motion } from 'motion/react';
 import { MODULES, SYLLABUS_VERSION } from './constants';
 import SettingsView from './components/settings/SettingsView';
@@ -36,7 +36,7 @@ import {
   isAIConfigured as checkAIConfigured,
   LocalUser,
   saveLocalUser,
-} from './lib/geminiClient';
+} from './lib/aiClient';
 import { BrandMark, BrandBannerSVG } from './components/brand/BrandMark';
 import { AppErrorEntry, installGlobalErrorCapture, recordAppError } from './lib/errorLog';
 import { ExpandableErrorBanner } from './components/common/ErrorLogModal';

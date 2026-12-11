@@ -14,7 +14,7 @@ O aplicativo deve ser utilizável localmente, inclusive sem internet para o cont
 
 - O currículo declarado em `src/constants.ts` é CTFL 4.0.1, com seis módulos e 22 lições. As lições e questões offline estão em `src/data/offlineSyllabus.ts` e nos arquivos de currículo offline. O syllabus, textos da interface e prompts contêm referências à versão em mais de um lugar.
 - O app oferece aulas, quizzes, tutor, flashcards com repetição espaçada, simulados, notas, lembretes e configurações de voz e IA.
-- O banco de questões offline contém dez questões; a tela de simulados usa o banco offline por padrão (`src/components/study/ExamView.tsx:43`, `src/lib/gemini.ts:150`, `src/data/offlineSyllabus.ts:21`). Não há evidência de seleção adaptativa pelo desempenho no fluxo atual. O resultado não deve ser apresentado como equivalente a um exame oficial completo.
+- O banco de questões offline contém dez questões; a tela de simulados usa o banco offline por padrão (`src/components/study/ExamView.tsx:43`, `src/lib/aiContent.ts`, `src/data/offlineSyllabus.ts:21`). Não há evidência de seleção adaptativa pelo desempenho no fluxo atual. O resultado não deve ser apresentado como equivalente a um exame oficial completo.
 - A revisão de um simulado mostra respostas e explicações, mas a persistência atual guarda agregados, não o histórico individual de questões e respostas. Dados que nunca foram registrados não podem ser reconstruídos depois.
 
 ### 2.2 Banco existente
@@ -39,7 +39,7 @@ Na inspeção desta máquina havia seis registros de conhecimento oficial, 22 li
 - `sql.js` mantém uma cópia em memória; o wrapper exporta o banco inteiro a cada `run` e `exec`, inclusive nos `INSERT OR IGNORE` do seed (`src/db/database.ts:38-65`, `server.ts:779-805`). A existência de um arquivo atualizado não evita essas exportações no código atual.
 - Falhas ao salvar são apenas registradas; uma operação pode parecer bem-sucedida mesmo sem persistência. Escrita direta do arquivo e dois processos com cópias independentes aumentam o risco de corrupção ou perda de alterações.
 - `CREATE TABLE IF NOT EXISTS` cria tabelas, mas não evolui colunas de uma instalação antiga. Não existe histórico de migrations. Uma falha no seed é registrada e o servidor continua iniciando (`server.ts:1083-1089`).
-- O seed não atualiza registros oficiais já existentes; o cache tem prioridade sobre a aula curada (`src/lib/gemini.ts:47-67`). Alterar uma lição no código, por si só, pode não atualizá-la no aplicativo já instalado.
+- O seed não atualiza registros oficiais já existentes; o cache tem prioridade sobre a aula curada (`src/lib/aiContent.ts`). Alterar uma lição no código, por si só, pode não atualizá-la no aplicativo já instalado.
 - O progresso é lido, mesclado e salvo como JSON no cliente (`src/services/storeService.ts:24-43`). Uma falha de leitura ou gravações concorrentes podem resultar em dados incompletos ou sobrescritos.
 
 ### 2.4 Identidade e métricas

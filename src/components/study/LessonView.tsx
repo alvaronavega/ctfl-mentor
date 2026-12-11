@@ -47,7 +47,7 @@ import {
   getTutorVoicePrefs,
   isAIConfigured,
   saveTutorVoicePrefs,
-} from '../../lib/geminiClient';
+} from '../../lib/aiClient';
 import { TutorNarrationMode, TutorVoicePrefs } from '../../types/ai';
 import { speakText, speakTextSequence, stopSpeech as stopTTSSpeech } from '../../lib/tts';
 import { AppErrorEntry, recordAppError } from '../../lib/errorLog';

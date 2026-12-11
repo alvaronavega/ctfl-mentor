@@ -22,7 +22,7 @@
 
 O **CTFL Study Mentor** é uma plataforma de estudos de nível profissional projetada especificamente para candidatos à certificação **ISTQB CTFL v4.0.1**. 
 
-Com uma arquitetura **100% offline-first**, todas as 22 lições oficiais, simulados adaptativos (níveis K1 a K3), banco de flashcards com repetição espaçada SM-2, caderno de anotações e IA local funcionam sem dependência de internet. Caso deseje expandir com aulas e chats sob medida, o sistema conecta-se de forma segura a provedores de IA (Google Gemini, OpenAI, OpenRouter ou Ollama/GGUF local), mantendo chaves restritas estritamente ao cofre `.env` do servidor.
+Com uma arquitetura **100% offline-first**, todas as 22 lições oficiais, simulados adaptativos (níveis K1 a K3), banco de flashcards com repetição espaçada SM-2, caderno de anotações e IA local funcionam sem dependência de internet. Caso deseje expandir com aulas e chats sob medida, o sistema conecta-se de forma segura a provedores de IA, mantendo chaves restritas ao mecanismo de configuração do modo de execução.
 
 ---
 
@@ -61,7 +61,7 @@ npm install
 *(Nota para usuários **Windows**: O pacote `sqlite3` utiliza nativamente arquivos compilados em C++. Caso ocorra erro de "bindings", certifique-se de ter as ferramentas de compilação do Windows instaladas rodando no PowerShell como Administrador: `npm install --global windows-build-tools` ou `npm install sqlite3 --build-from-source`)*
 
 ### 3. Configurar Variáveis de Ambiente (Opcional)
-Se desejar utilizar IA online (Google Gemini, OpenAI, etc.), crie um arquivo `.env` na raiz do projeto com base no arquivo `.env.example`:
+Se desejar utilizar IA online (ex.: OpenAI/OpenRouter/Ollama local e provedores compatíveis), crie um arquivo `.env` na raiz do projeto com base no arquivo `.env.example`:
 
 **No Linux / macOS:**
 ```bash
@@ -73,7 +73,7 @@ cp .env.example .env
 copy .env.example .env
 ```
 
-Abra o arquivo `.env` gerado e insira sua chave de API (ex.: `GEMINI_API_KEY="AIza..."`). 
+Abra o arquivo `.env` gerado e insira sua chave de API do provedor escolhido.
 *Nota: Se nenhuma chave for informada, o aplicativo rodará perfeitamente em **Modo 100% Offline** utilizando a base oficial pré-seemeada.*
 
 ### 4. Iniciar em Modo de Desenvolvimento
@@ -99,7 +99,7 @@ Para proteger os dados, os testes deverão usar um arquivo SQLite temporário no
 
 - **Frontend:** React 19, TypeScript, Tailwind CSS, Motion (Framer Motion), Lucide Icons, React Markdown.
 - **Backend & Banco de Dados:** Node.js, Express, SQLite (`sqlite3`/`sqlite`), `pdf-parse` para upload e indexação RAG de PDFs próprios.
-- **IA & TTS:** `@google/genai` (SDK Oficial Gemini), `node-llama-cpp` (GGUF local), WebAssembly (Piper TTS & Kokoro 82M).
+- **IA & TTS:** `@google/genai` (SDK de IA), `node-llama-cpp` (GGUF local), WebAssembly (Piper TTS & Kokoro 82M).
 
 ---
 

@@ -4,7 +4,7 @@ import {
   DEFAULT_ENV_KEY_STATUS,
   DEFAULT_TUTOR_VOICE_PREFS,
   EnvKeyStatusMap,
-  normalizeGeminiModel,
+  normalizeProviderModel,
   RemoteKeyProvider,
   TutorVoicePrefs,
 } from '../types/ai';
@@ -54,11 +54,13 @@ export async function initClientConfig(): Promise<{
       if (dbSettings.ai_settings) {
         const cleanAi: AISettings = { ...DEFAULT_AI_SETTINGS, ...dbSettings.ai_settings };
         delete cleanAi.apiKey;
-        if (cleanAi.provider === 'gemini') {
-          cleanAi.model = normalizeGeminiModel(cleanAi.model);
-        }
-        if (cleanAi.providerProfiles?.gemini?.model) {
-          cleanAi.providerProfiles.gemini.model = normalizeGeminiModel(cleanAi.providerProfiles.gemini.model);
+        cleanAi.model = normalizeProviderModel(cleanAi.provider, cleanAi.model);
+        if (cleanAi.providerProfiles) {
+          for (const [provider, profile] of Object.entries(cleanAi.providerProfiles)) {
+            if (profile?.model) {
+              (profile as any).model = normalizeProviderModel(provider as any, profile.model);
+            }
+          }
         }
         cachedAISettings = cleanAi;
       }

@@ -31,7 +31,10 @@ export const DEPRECATED_GEMINI_MODELS = new Set([
   'gemini-2.0-flash-thinking',
 ]);
 
-export function normalizeGeminiModel(model?: string): string {
+export function normalizeProviderModel(provider: AIProviderType, model?: string): string {
+  if (provider !== 'gemini') {
+    return (model || '').trim();
+  }
   const cleaned = (model || '').trim().replace(/^models\//, '');
   if (!cleaned || DEPRECATED_GEMINI_MODELS.has(cleaned)) {
     return 'gemini-4-hydrogen';

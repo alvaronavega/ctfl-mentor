@@ -4,7 +4,7 @@ import {
   getLessonCache,
   isAIConfigured,
   saveLessonCache,
-} from "./geminiClient";
+} from "./aiClient";
 import {
   getOfflineLesson,
   getOfflineExamQuestions,

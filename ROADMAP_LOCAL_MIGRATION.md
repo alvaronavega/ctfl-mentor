@@ -1,6 +1,6 @@
 # Roadmap de Migração: Mentor CTFL Local & Multi-Provider (STATUS: CONCLUÍDO)
 
-Este documento detalha os passos necessários para remover as dependências de serviços gerenciados do Google (Firebase/Gemini) e permitir que o Mentor CTFL rode localmente com qualquer provedor de IA.
+Este documento detalha os passos necessários para remover dependências de serviços gerenciados (ex.: Firebase) e permitir que o Mentor CTFL rode localmente com qualquer provedor de IA.
 
 ## 1. Desacoplamento do Banco de Dados (Firebase -> Local)
 O objetivo é permitir que os dados de progresso, lições geradas e flashcards sejam salvos no seu próprio computador.
@@ -17,7 +17,7 @@ O objetivo é permitir que os dados de progresso, lições geradas e flashcards 
 O app agora é agnóstico a provedor, permitindo usar Ollama, OpenAI, OpenRouter, etc.
 
 *   [x] **Criação do AI Client Universal**:
-    *   `src/lib/geminiClient.ts` expandido para suportar múltiplos provedores via Proxy no servidor.
+    *   Cliente de IA expandido para suportar múltiplos provedores via Proxy no servidor.
     *   Suporte a provedores OpenAI-Compatible (Ollama, LM Studio, etc).
 *   [x] **Descoberta Automática de Modelos**:
     *   Implementado botão "Carregar Modelos Disponíveis" que consulta o endpoint `/v1/models` do provedor configurado.

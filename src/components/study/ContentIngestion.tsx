@@ -1,6 +1,6 @@
 import React from 'react';
 import { Sparkles, Upload, RefreshCw, BookOpen } from 'lucide-react';
-import { generateLessonContent } from '../../lib/gemini';
+import { generateLessonContent } from '../../lib/aiContent';
 import { AppErrorEntry, recordAppError } from '../../lib/errorLog';
 import { ExpandableErrorBanner } from '../common/ErrorLogModal';
 

@@ -9,7 +9,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { generateExamQuestions } from '../../lib/gemini';
+import { generateExamQuestions } from '../../lib/aiContent';
 import { AppErrorEntry, recordAppError } from '../../lib/errorLog';
 import { ExpandableErrorBanner } from '../common/ErrorLogModal';
 

@@ -4,7 +4,7 @@ import {
   getLessonCache,
   isAIConfigured,
   saveLessonCache,
-} from "../lib/geminiClient";
+} from "../lib/aiClient";
 import {
   getCuratedSectionExplanation,
   searchOfflineKnowledge,

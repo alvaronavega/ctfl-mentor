@@ -22,7 +22,7 @@ import {
   saveEnvKeys,
   deleteEnvKey,
   isAIConfigured,
-} from '../../lib/geminiClient';
+} from '../../lib/aiClient';
 import {
   AISettings,
   AIProviderType,
@@ -38,7 +38,6 @@ const REMOTE_PROVIDERS: Array<{
   envVar: string;
   placeholder: string;
 }> = [
-  { id: 'gemini', label: 'Google Gemini', envVar: 'GEMINI_API_KEY', placeholder: 'AIza...' },
   { id: 'openai', label: 'OpenAI', envVar: 'OPENAI_API_KEY', placeholder: 'sk-...' },
   { id: 'openrouter', label: 'OpenRouter', envVar: 'OPENROUTER_API_KEY', placeholder: 'sk-or-...' },
   { id: 'custom', label: 'Provedor Customizado', envVar: 'CUSTOM_AI_API_KEY', placeholder: 'sk-...' },
