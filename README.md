@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🧠 CTFL Study Mentor (ISTQB v4.0.1)
+# CTFL Study Mentor (ISTQB v4.0.1)
 
 [![ISTQB CTFL v4.0.1](https://img.shields.io/badge/ISTQB-CTFL_v4.0.1-blue?style=for-the-badge&logo=bookstack)](https://www.istqb.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
@@ -38,7 +38,7 @@ Com uma arquitetura **100% offline-first**, todas as 22 lições oficiais, simul
 
 ---
 
-## 🚀 Guia de Instalação e Execução Local
+## Guia de Instalação e Execução Local
 
 Siga o passo a passo abaixo para rodar o projeto em sua máquina em poucos minutos:
 
@@ -60,8 +60,9 @@ npm install
 ```
 *(Nota para usuários **Windows**: O pacote `sqlite3` utiliza nativamente arquivos compilados em C++. Caso ocorra erro de "bindings", certifique-se de ter as ferramentas de compilação do Windows instaladas rodando no PowerShell como Administrador: `npm install --global windows-build-tools` ou `npm install sqlite3 --build-from-source`)*
 
-### 3. Configurar Variáveis de Ambiente (Opcional)
-Se desejar utilizar IA online (ex.: OpenAI/OpenRouter/Ollama local e provedores compatíveis), crie um arquivo `.env` na raiz do projeto com base no arquivo `.env.example`:
+### 3. Configurar IA (Opcional)
+- Por padrão você pode usar o app sem configurar chaves (conteúdo offline + recursos locais).
+- Para IA online, as chaves ainda são gerenciadas via `.env` (servidor) usando `.env.example` como base:
 
 **No Linux / macOS:**
 ```bash
@@ -80,18 +81,30 @@ Abra o arquivo `.env` gerado e insira sua chave de API do provedor escolhido.
 ```bash
 npm run dev
 ```
-O servidor iniciará automaticamente na porta **3000**. Abra no seu navegador:
+Abra no navegador:
 ```text
 http://localhost:3000
 ```
 
-### Ambiente de testes (planejado)
+### 5. Modelos TTS offline (opcional)
+```bash
+npm run setup:tts
+```
+Baixa para `local-models/` (não versionado no git).
 
-**Ainda não implementado:** o projeto não possui script `npm test`, reconhecimento de `APP_ENV=test` nem proteção automática para isolar bancos de teste. Não use essa variável como garantia de segurança no estado atual.
+## Admin (opcional) via Plugins
+Recursos administrativos (ex.: import/publish do syllabus) são opcionais e podem ser instalados como plugin pack. Sem plugin instalado, o core roda normalmente.
 
-O plano é que o futuro comando de testes defina `APP_ENV=test` apenas para sua execução, sem precisar de arquivo `.env` e de forma compatível com Windows e Linux. A variável não é uma credencial. A configuração de IA descrita acima continua usando `.env` na versão atual.
+### Ambiente de testes
 
-Para proteger os dados, os testes deverão usar um arquivo SQLite temporário no modo pessoal ou bancos MySQL/PostgreSQL descartáveis e credenciais isoladas no modo servidor. O sistema deverá recusar a execução quando não conseguir confirmar o isolamento; `APP_ENV=test`, sozinho, não será suficiente. Veja o [roadmap](ROADMAP_REFINAMENTO.md).
+O projeto já tem testes isolados do banco local real:
+
+```bash
+npm test
+```
+
+- O runner configura `APP_ENV=test`.
+- Em teste, o DB roda em memória (sql.js) e não toca no `mentor_ctfl.db`.
 
 ---
 

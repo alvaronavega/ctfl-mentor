@@ -19,14 +19,12 @@ coverage/
 
 # Downloaded local AI & TTS models / weights
 models/
+local-models/
+public/piper-wasm/
 *.gguf
 *.onnx
 *.onnx.data
 *.bin
-
-# Offline TTS models are versioned on purpose (see ISSUE.md)
-!local-models/**/*.onnx
-!local-models/**/*.bin
 
 # Scratch, test artifacts & AI Studio chat assets
 test.txt
