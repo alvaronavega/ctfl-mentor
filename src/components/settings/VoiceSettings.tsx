@@ -45,6 +45,7 @@ const REMOTE_PROVIDERS: Array<{
 ];
 
 const PROVIDER_DEFAULTS: Record<AIProviderType, { baseUrl: string; model: string }> = {
+  offline: { baseUrl: '', model: '' },
   gemini: { baseUrl: '', model: 'gemini-4-hydrogen' },
   openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
   openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash' },

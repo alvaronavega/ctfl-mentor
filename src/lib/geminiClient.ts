@@ -15,6 +15,7 @@ export interface LocalUser {
   displayName: string;
   photoURL?: string;
   isGuest: boolean;
+  firstAccessShown?: boolean;
 }
 
 let cachedAISettings: AISettings = { ...DEFAULT_AI_SETTINGS };
