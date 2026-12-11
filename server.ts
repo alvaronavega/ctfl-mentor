@@ -21,6 +21,9 @@ import {
   saveExtractedJson,
 } from "./src/services/syllabusImportService";
 import { validateExtractedDoc } from "./src/services/syllabusValidation";
+import { assertAdminRouteAllowed, getAuthModeFromServerEnv } from "./src/auth/admin";
+
+const AUTH_MODE = getAuthModeFromServerEnv();
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -352,6 +355,7 @@ app.post("/api/pdf/extract", upload.single('file'), async (req, res) => {
 // --- Admin: Syllabus Import (skeleton) ---
 app.post('/api/admin/syllabus/import', upload.single('file'), async (req, res) => {
   try {
+    assertAdminRouteAllowed(null, AUTH_MODE);
     if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
     const parser = new PDFParse({ data: req.file.buffer });
     const data = await parser.getText();
@@ -371,6 +375,7 @@ app.post('/api/admin/syllabus/import', upload.single('file'), async (req, res) =
 
 app.post('/api/admin/syllabus/extract/:jobId', async (req, res) => {
   try {
+    assertAdminRouteAllowed(null, AUTH_MODE);
     const { jobId } = req.params;
     const { provider, model } = req.body || {};
 
@@ -401,6 +406,7 @@ app.post('/api/admin/syllabus/extract/:jobId', async (req, res) => {
 
 app.get('/api/admin/syllabus/preview/:jobId', async (req, res) => {
   try {
+    assertAdminRouteAllowed(null, AUTH_MODE);
     const { jobId } = req.params;
     const db = await getDatabase();
     const job = await getImportJob(db, jobId);
@@ -418,6 +424,7 @@ app.get('/api/admin/syllabus/preview/:jobId', async (req, res) => {
 
 app.post('/api/admin/syllabus/apply/:jobId', async (req, res) => {
   try {
+    assertAdminRouteAllowed(null, AUTH_MODE);
     const { jobId } = req.params;
     const db = await getDatabase();
     const job = await getImportJob(db, jobId);
