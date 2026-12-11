@@ -22,6 +22,11 @@ import {
 } from "./src/services/syllabusImportService";
 import { validateExtractedDoc } from "./src/services/syllabusValidation";
 import { assertAdminRouteAllowed, getAuthModeFromServerEnv } from "./src/auth/admin";
+import {
+  computeVersionFingerprint,
+  getActiveSyllabusVersionId,
+  publishSyllabusVersion,
+} from "./src/services/syllabusPublishService";
 
 const AUTH_MODE = getAuthModeFromServerEnv();
 
@@ -438,7 +443,33 @@ app.post('/api/admin/syllabus/apply/:jobId', async (req, res) => {
     }
 
     const result = await applySyllabusImport(db, jobId);
-    res.json({ success: true, preview, ...result });
+    const fingerprint = await computeVersionFingerprint(db, result.versionId);
+
+    res.json({ success: true, preview, fingerprint, ...result });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/admin/syllabus/active', async (_req, res) => {
+  try {
+    assertAdminRouteAllowed(null, AUTH_MODE);
+    const db = await getDatabase();
+    const activeId = await getActiveSyllabusVersionId(db);
+    res.json({ success: true, activeVersionId: activeId });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/admin/syllabus/publish/:versionId', async (req, res) => {
+  try {
+    assertAdminRouteAllowed(null, AUTH_MODE);
+    const { versionId } = req.params;
+    const db = await getDatabase();
+    const result = await publishSyllabusVersion(db, versionId);
+    const fingerprint = await computeVersionFingerprint(db, versionId);
+    res.json({ success: true, fingerprint, ...result });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
