@@ -14,6 +14,13 @@ import fs from "fs";
 import { execSync } from "child_process";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { runLocalInference } from "./src/lib/localLlama";
+import { buildSyllabusExtractPrompt } from "./src/lib/syllabusImportPrompt";
+import {
+  applySyllabusImport,
+  createSyllabusImportJob,
+  getImportJob,
+  saveExtractedJson,
+} from "./src/services/syllabusImportService";
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -338,6 +345,84 @@ app.post("/api/pdf/extract", upload.single('file'), async (req, res) => {
     res.json({ success: true, title: req.file.originalname, text: data.text });
   } catch (error: any) {
     console.error("PDF Extract Error:", error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// --- Admin: Syllabus Import (skeleton) ---
+app.post('/api/admin/syllabus/import', upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
+    const parser = new PDFParse({ data: req.file.buffer });
+    const data = await parser.getText();
+    await parser.destroy();
+
+    const db = await getDatabase();
+    const job = await createSyllabusImportJob(db, {
+      pdfName: req.file.originalname,
+      pdfBytes: req.file.buffer,
+      extractedText: data.text,
+    });
+    res.json({ success: true, job });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/admin/syllabus/extract/:jobId', async (req, res) => {
+  try {
+    const { jobId } = req.params;
+    const { provider, model } = req.body || {};
+
+    const db = await getDatabase();
+    const job = await getImportJob(db, jobId);
+    if (!job) return res.status(404).json({ error: 'Job não encontrado.' });
+    if (!job.extractedText) return res.status(400).json({ error: 'Job sem texto extraído.' });
+
+    const prompt = buildSyllabusExtractPrompt(job.extractedText);
+    // Placeholder: for now, reuse existing generateContent proxy by calling the client-facing helper is not available here.
+    // We'll wire provider/model selection to the unified AI client next.
+    const extracted = {
+      version: 'unknown',
+      items: [],
+      note: 'extract step not wired yet',
+    };
+
+    const saved = await saveExtractedJson(db, jobId, extracted as any, {
+      provider: typeof provider === 'string' ? provider : undefined,
+      model: typeof model === 'string' ? model : undefined,
+    });
+
+    res.json({ success: true, promptPreview: prompt.slice(0, 800), job: saved });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/admin/syllabus/preview/:jobId', async (req, res) => {
+  try {
+    const { jobId } = req.params;
+    const db = await getDatabase();
+    const job = await getImportJob(db, jobId);
+    if (!job) return res.status(404).json({ error: 'Job não encontrado.' });
+    if (!job.extractedJson) return res.status(400).json({ error: 'Job sem JSON extraído.' });
+
+    const parsed = JSON.parse(job.extractedJson);
+    const ok = Boolean(parsed?.version) && Array.isArray(parsed?.items);
+
+    res.json({ success: true, ok, jobId, version: parsed?.version ?? null, itemCount: parsed?.items?.length ?? 0 });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/admin/syllabus/apply/:jobId', async (req, res) => {
+  try {
+    const { jobId } = req.params;
+    const db = await getDatabase();
+    const result = await applySyllabusImport(db, jobId);
+    res.json({ success: true, ...result });
+  } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });

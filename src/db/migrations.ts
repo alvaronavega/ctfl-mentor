@@ -14,8 +14,7 @@ export interface MigrationResult {
 }
 
 export function getMigrationList(): Migration[] {
-  // NOTE: for now these are embedded to avoid adding runtime file I/O complexity.
-  // Later we can load from a migrations/ folder.
+  // NOTE: embedded for now. Later we can load from a migrations/ folder.
   return [
     {
       id: '0001_init_schema',
@@ -25,6 +24,50 @@ export function getMigrationList(): Migration[] {
           checksum TEXT NOT NULL,
           applied_at INTEGER NOT NULL
         );
+      `,
+    },
+    {
+      id: '0002_syllabus_import',
+      sql: `
+        CREATE TABLE IF NOT EXISTS syllabus_versions (
+          id TEXT PRIMARY KEY,
+          version_str TEXT NOT NULL,
+          pdf_sha256 TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          published_at INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS syllabus_import_jobs (
+          id TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          provider TEXT,
+          model TEXT,
+          pdf_name TEXT,
+          pdf_sha256 TEXT,
+          extracted_text TEXT,
+          extracted_json TEXT,
+          error TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS syllabus_items (
+          id TEXT NOT NULL,
+          version_id TEXT NOT NULL,
+          type TEXT NOT NULL,
+          title TEXT,
+          parent_id TEXT,
+          sort_order INTEGER,
+          revision_hash TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (id, version_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_syllabus_items_version ON syllabus_items(version_id);
+        CREATE INDEX IF NOT EXISTS idx_syllabus_items_parent ON syllabus_items(parent_id);
       `,
     },
   ];
