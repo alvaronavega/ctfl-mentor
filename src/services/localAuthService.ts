@@ -138,15 +138,87 @@ export async function signupLocalUser(input: {
   return { user: safeUser, session };
 }
 
+// Per-identity login throttle (AXET-0aa137f2): keyed by sha256(email), NOT a
+// single global key, so one attacker cannot lock out every user.
+const THROTTLE_KEY = 'auth_login_throttle_v1';
+const THROTTLE_WINDOW_MS = 15 * 60_000;
+const THROTTLE_MAX_ATTEMPTS = 10;
+
+type ThrottleEntry = { count: number; firstAttemptAt: number };
+type ThrottleMap = Record<string, ThrottleEntry>;
+
+function identityKey(email: string): string {
+  return crypto.createHash('sha256').update(email.toLowerCase()).digest('hex');
+}
+
+async function getThrottleMap(): Promise<ThrottleMap> {
+  return (await getSetting<ThrottleMap>(THROTTLE_KEY)) || {};
+}
+
+async function assertNotThrottled(key: string): Promise<void> {
+  const map = await getThrottleMap();
+  const entry = map[key];
+  if (entry && Date.now() - entry.firstAttemptAt < THROTTLE_WINDOW_MS && entry.count >= THROTTLE_MAX_ATTEMPTS) {
+    throw new Error('Muitas tentativas de login. Tente novamente mais tarde.');
+  }
+}
+
+async function registerFailedAttempt(key: string): Promise<void> {
+  const map = await getThrottleMap();
+  const now = Date.now();
+  const entry = map[key];
+  if (!entry || now - entry.firstAttemptAt >= THROTTLE_WINDOW_MS) {
+    map[key] = { count: 1, firstAttemptAt: now };
+  } else {
+    entry.count += 1;
+  }
+  // Bound the map size defensively.
+  const keys = Object.keys(map);
+  if (keys.length > 1000) {
+    for (const k of keys) {
+      if (now - map[k].firstAttemptAt >= THROTTLE_WINDOW_MS) delete map[k];
+    }
+  }
+  await setSetting(THROTTLE_KEY, map);
+}
+
+async function clearThrottle(key: string): Promise<void> {
+  // Clear only this identity's throttle state on success (AXET-0aa137f2).
+  const map = await getThrottleMap();
+  if (map[key]) {
+    delete map[key];
+    await setSetting(THROTTLE_KEY, map);
+  }
+}
+
 export async function loginLocalUser(input: { email: string; password: string }): Promise<{ session: LocalAuthSession }> {
   const email = (input.email || '').trim().toLowerCase();
   const password = input.password || '';
 
-  const user = await getLocalAuthUser();
-  if (!user) throw new Error('Nenhum usuário cadastrado.');
-  if (user.email !== email) throw new Error('Email ou senha inválidos.');
-  if (!verifyPassword(password, user.passwordHash)) throw new Error('Email ou senha inválidos.');
+  const key = identityKey(email);
+  await assertNotThrottled(key);
 
+  const user = await getLocalAuthUser();
+
+  // Uniform failure messages + dummy verification to prevent user enumeration
+  // and timing side-channels (AXET-6fe9d118).
+  const INVALID = 'Email ou senha inválidos.';
+  if (!user) {
+    verifyPassword(password || 'x', 'pbkdf2_sha256$120000$0000000000000000$0000');
+    await registerFailedAttempt(key);
+    throw new Error(INVALID);
+  }
+  if (user.email !== email) {
+    verifyPassword(password || 'x', user.passwordHash);
+    await registerFailedAttempt(key);
+    throw new Error(INVALID);
+  }
+  if (!verifyPassword(password, user.passwordHash)) {
+    await registerFailedAttempt(key);
+    throw new Error(INVALID);
+  }
+
+  await clearThrottle(key);
   const session: LocalAuthSession = { email, loggedInAt: Date.now() };
   await setSetting(SESSION_KEY, session);
   return { session };

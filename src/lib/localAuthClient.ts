@@ -42,12 +42,14 @@ export async function loginLocal(payload: { email: string; password: string }): 
 }
 
 export async function getLocalSession(): Promise<LocalAuthSession | null> {
-  const res = await fetch('/api/auth/local/session');
+  const res = await fetch('/api/auth/local/session', { credentials: 'same-origin' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) return null;
+  // Server only returns session details when this browser presents the
+  // HttpOnly binding cookie; otherwise just { loggedIn: true } without email.
   return data.session || null;
 }
 
 export async function logoutLocal(): Promise<void> {
-  await fetch('/api/auth/local/logout', { method: 'POST' });
+  await fetch('/api/auth/local/logout', { method: 'POST', credentials: 'same-origin' });
 }
