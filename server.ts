@@ -1,5 +1,7 @@
 import express from "express";
 import path from "path";
+import dns from "node:dns";
+import net from "node:net";
 import { createServer as createViteServer } from "vite";
 import dotenv from "dotenv";
 
@@ -11,7 +13,6 @@ import { getDatabase } from "./src/db/database";
 import { PDFParse } from "pdf-parse";
 import multer from "multer";
 import fs from "fs";
-import { execSync } from "child_process";
 import crypto from "node:crypto";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { runLocalInference } from "./src/lib/localLlama";
@@ -23,10 +24,149 @@ import { installPluginPack } from "./src/plugins/pluginInstaller";
 
 const AUTH_MODE = getAuthModeFromServerEnv();
 
-const upload = multer({ storage: multer.memoryStorage() });
+const MAX_PDF_UPLOAD_BYTES = 10 * 1024 * 1024; // 10MB
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_PDF_UPLOAD_BYTES,
+    files: 1,
+  },
+  fileFilter: (_req, file, cb) => {
+    const mime = String(file.mimetype || '').toLowerCase();
+    const name = String(file.originalname || '').toLowerCase();
+    const isPdf = mime === 'application/pdf' || name.endsWith('.pdf');
+    if (!isPdf) return cb(new Error('Invalid file type. Only PDF is allowed.'));
+    return cb(null, true);
+  },
+});
 
 const app = express();
 const PORT = 3000;
+
+const ADMIN_SECRET_MIN_LEN = 32;
+const ADMIN_SECRET_MAX_FAILED_ATTEMPTS = 8;
+const ADMIN_SECRET_WINDOW_MS = 5 * 60 * 1000;
+const ADMIN_SECRET_BLOCK_MS = 10 * 60 * 1000;
+
+const adminSecretFailuresByIp = new Map<
+  string,
+  {
+    count: number;
+    firstAt: number;
+    blockedUntil: number;
+  }
+>();
+
+function getClientIp(req: express.Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  const raw = Array.isArray(xff) ? xff[0] : typeof xff === 'string' ? xff : '';
+  const ipFromXff = raw.split(',')[0]?.trim();
+  return ipFromXff || req.socket?.remoteAddress || 'unknown';
+}
+
+function recordAdminSecretFailure(ip: string) {
+  const now = Date.now();
+  const prev = adminSecretFailuresByIp.get(ip);
+  if (!prev) {
+    adminSecretFailuresByIp.set(ip, { count: 1, firstAt: now, blockedUntil: 0 });
+    return;
+  }
+
+  // Reset window if expired
+  const firstAt = now - prev.firstAt > ADMIN_SECRET_WINDOW_MS ? now : prev.firstAt;
+  const count = now - prev.firstAt > ADMIN_SECRET_WINDOW_MS ? 1 : prev.count + 1;
+
+  let blockedUntil = prev.blockedUntil;
+  if (count >= ADMIN_SECRET_MAX_FAILED_ATTEMPTS) {
+    blockedUntil = Math.max(blockedUntil, now + ADMIN_SECRET_BLOCK_MS);
+  }
+
+  adminSecretFailuresByIp.set(ip, { count, firstAt, blockedUntil });
+}
+
+function clearAdminSecretFailures(ip: string) {
+  adminSecretFailuresByIp.delete(ip);
+}
+
+function assertAdminSecret(req: express.Request) {
+  const configured = typeof process.env.ADMIN_SECRET === 'string' ? process.env.ADMIN_SECRET.trim() : '';
+  if (!configured) {
+    throw new Error('ADMIN_SECRET não configurado. Defina ADMIN_SECRET para habilitar rotas administrativas com segurança.');
+  }
+  if (configured.length < ADMIN_SECRET_MIN_LEN) {
+    throw new Error(`ADMIN_SECRET muito curto. Use pelo menos ${ADMIN_SECRET_MIN_LEN} caracteres.`);
+  }
+
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const state = adminSecretFailuresByIp.get(ip);
+  if (state?.blockedUntil && now < state.blockedUntil) {
+    throw new Error('Acesso negado: muitas tentativas. Tente novamente mais tarde.');
+  }
+
+  const provided = typeof req.headers['x-admin-secret'] === 'string' ? req.headers['x-admin-secret'].trim() : '';
+  if (!provided) {
+    recordAdminSecretFailure(ip);
+    throw new Error('Acesso negado: X-Admin-Secret ausente');
+  }
+  const a = Buffer.from(configured);
+  const b = Buffer.from(provided);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    recordAdminSecretFailure(ip);
+    throw new Error('Acesso negado: X-Admin-Secret inválido');
+  }
+
+  clearAdminSecretFailures(ip);
+}
+
+
+function isPrivateIp(ip: string): boolean {
+  if (!net.isIP(ip)) return true;
+  if (ip === '::1') return true;
+  const low = ip.toLowerCase();
+  if (low.startsWith('fc') || low.startsWith('fd')) return true;
+  if (low.startsWith('fe80:')) return true;
+
+  const parts = ip.split('.').map((x) => parseInt(x, 10));
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+  const [a, b] = parts;
+  if (a === 10) return true;
+  if (a === 127) return true;
+  if (a === 0) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+async function assertSafeProxyUrl(target: URL) {
+  if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+    throw new Error('Base URL inválida: protocolo deve ser http(s).');
+  }
+  if (!target.hostname) {
+    throw new Error('Base URL inválida: hostname ausente.');
+  }
+
+  const allowFromEnv = typeof process.env.AI_PROXY_ALLOWED_HOSTS === 'string' ? process.env.AI_PROXY_ALLOWED_HOSTS.trim() : '';
+  const allow = new Set(
+    (allowFromEnv ? allowFromEnv.split(',') : ['api.openai.com', 'openrouter.ai', 'generativelanguage.googleapis.com'])
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  const host = target.hostname.toLowerCase();
+  if (!allow.has(host)) {
+    throw new Error('Destino bloqueado pelo allowlist do proxy.');
+  }
+
+  const lookups = await dns.promises.lookup(host, { all: true, verbatim: true });
+  if (!lookups.length) throw new Error('Falha ao resolver o host do proxy.');
+  for (const addr of lookups) {
+    if (isPrivateIp(addr.address)) {
+      throw new Error('Destino resolve para IP privado/loopback/link-local; bloqueado.');
+    }
+  }
+}
 
 app.use(express.json({ limit: "2mb" }));
 registerLocalAuthRoutes(app);
@@ -102,6 +242,7 @@ function readEnvFileMap(): Record<string, string> {
 }
 
 function getEffectiveEnvValue(envVar: string): string {
+  // SECURITY: do not support runtime overrides via HTTP. Effective values come from .env or process.env only.
   const fileMap = readEnvFileMap();
   if (Object.prototype.hasOwnProperty.call(fileMap, envVar)) {
     return (fileMap[envVar] || "").trim();
@@ -131,41 +272,6 @@ function getEnvKeyStatusMap() {
   return status;
 }
 
-function updateEnvFile(updates: Record<string, string | null>): void {
-  const envPath = getEnvFilePath();
-  const examplePath = path.join(process.cwd(), ".env.example");
-  let content = "";
-
-  if (fs.existsSync(envPath)) {
-    content = fs.readFileSync(envPath, "utf-8");
-  } else if (fs.existsSync(examplePath)) {
-    content = fs.readFileSync(examplePath, "utf-8");
-  }
-
-  const lines = content ? content.split(/\r?\n/) : [];
-
-  for (const [envVar, rawValue] of Object.entries(updates)) {
-    const cleanVal = rawValue === null ? "" : String(rawValue).replace(/[\r\n]/g, "").trim();
-    const formattedLine = `${envVar}="${cleanVal.replace(/"/g, '\\"')}"`;
-
-    if (cleanVal) {
-      process.env[envVar] = cleanVal;
-    } else {
-      delete process.env[envVar];
-    }
-
-    const lineRegex = new RegExp(`^\\s*${envVar}\\s*=`);
-    const idx = lines.findIndex((l) => lineRegex.test(l));
-    if (idx !== -1) {
-      lines[idx] = formattedLine;
-    } else {
-      lines.push(formattedLine);
-    }
-  }
-
-  const finalContent = lines.join("\n").replace(/\n+$/, "\n");
-  fs.writeFileSync(envPath, finalContent, "utf-8");
-}
 
 // --- APP SETTINGS (SQLite) & ENV KEY MANAGEMENT (.env) ---
 const ALLOWED_SETTING_KEYS = new Set([
@@ -173,16 +279,27 @@ const ALLOWED_SETTING_KEYS = new Set([
   "ai_settings",
   "tts_settings",
   "tutor_preferences",
-  "auth_user_v1",
-  "auth_session_v1",
 ]);
 
 app.get("/api/db/settings", async (req, res) => {
   try {
+    assertAdminSecret(req);
     const db = await getDatabase();
-    const rows = await db.all("SELECT key, value FROM app_settings");
+
+    const keys = Array.from(ALLOWED_SETTING_KEYS);
+    if (keys.length === 0) {
+      return res.json({});
+    }
+
+    const placeholders = keys.map(() => "?").join(", ");
+    const rows = await db.all(
+      `SELECT key, value FROM app_settings WHERE key IN (${placeholders})`,
+      keys
+    );
+
     const result: Record<string, any> = {};
     for (const row of rows) {
+      if (!ALLOWED_SETTING_KEYS.has(row.key)) continue;
       try {
         result[row.key] = JSON.parse(row.value);
       } catch {
@@ -191,12 +308,18 @@ app.get("/api/db/settings", async (req, res) => {
     }
     res.json(result);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    const msg = String(error?.message || '');
+    const status = /Acesso negado|ADMIN_SECRET/i.test(msg) ? 403 : 500;
+    if (status >= 500) {
+      console.error('Admin settings GET failed:', error);
+    }
+    res.status(status).json({ error: status === 403 ? 'Acesso negado' : 'Internal Server Error' });
   }
 });
 
 app.post("/api/db/settings/:key", async (req, res) => {
   try {
+    assertAdminSecret(req);
     const { key } = req.params;
     if (!ALLOWED_SETTING_KEYS.has(key)) {
       return res.status(400).json({ error: "Invalid settings key" });
@@ -212,51 +335,78 @@ app.post("/api/db/settings/:key", async (req, res) => {
     );
     res.json({ success: true, key, value: payload });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    const msg = String(error?.message || 'Internal Server Error');
+    const status = /Acesso negado|ADMIN_SECRET/i.test(msg) ? 403 : 500;
+    res.status(status).json({ error: msg });
   }
 });
 
 app.get("/api/settings/env-keys", (req, res) => {
-  res.json(getEnvKeyStatusMap());
+  try {
+    assertAdminSecret(req);
+    res.json(getEnvKeyStatusMap());
+  } catch (error: any) {
+    const msg = String(error?.message || '');
+    const status = /Acesso negado|ADMIN_SECRET/i.test(msg) ? 403 : 500;
+    if (status >= 500) {
+      console.error('Env keys GET failed:', error);
+    }
+    res.status(status).json({ error: status === 403 ? 'Acesso negado' : 'Internal Server Error' });
+  }
 });
 
 app.post("/api/settings/env-keys", (req, res) => {
   try {
-    const { keys } = req.body || {};
-    if (!keys || typeof keys !== "object") {
-      return res.status(400).json({ error: "Objeto 'keys' é obrigatório." });
-    }
-    const envUpdates: Record<string, string | null> = {};
-    for (const [provider, val] of Object.entries(keys)) {
-      const envVar = ENV_KEY_MAP[provider];
-      if (!envVar || typeof val !== "string") continue;
-      if (val.trim()) {
-        envUpdates[envVar] = val.trim();
-      }
-    }
-    if (Object.keys(envUpdates).length > 0) {
-      updateEnvFile(envUpdates);
-    }
-    res.json({ success: true, status: getEnvKeyStatusMap() });
+    assertAdminSecret(req);
+    // SECURITY: runtime mutation of environment/provider secrets is disabled.
+    // Configure provider keys via process.env/.env and restart the server.
+    void req;
+    return res.status(409).json({
+      error: "Runtime env overrides are disabled. Configure provider keys via process.env/.env and restart the server.",
+      status: getEnvKeyStatusMap(),
+    });
   } catch (error: any) {
-    res.status(500).json({ error: error.message || "Falha ao atualizar arquivo .env" });
+    const msg = String(error?.message || '');
+    const status = /Acesso negado|ADMIN_SECRET/i.test(msg) ? 403 : 500;
+    if (status >= 500) {
+      console.error('Env keys POST failed:', error);
+    }
+    res.status(status).json({ error: status === 403 ? 'Acesso negado' : 'Falha ao atualizar arquivo .env' });
   }
 });
 
 app.delete("/api/settings/env-keys/:provider", (req, res) => {
   try {
-    const envVar = ENV_KEY_MAP[req.params.provider];
-    if (!envVar) {
-      return res.status(400).json({ error: "Provedor inválido." });
-    }
-    updateEnvFile({ [envVar]: null });
-    res.json({ success: true, status: getEnvKeyStatusMap() });
+    assertAdminSecret(req);
+    // SECURITY: runtime mutation of environment/provider secrets is disabled.
+    void req;
+    return res.status(409).json({
+      error: "Runtime env overrides are disabled. Configure provider keys via process.env/.env and restart the server.",
+      status: getEnvKeyStatusMap(),
+    });
   } catch (error: any) {
-    res.status(500).json({ error: error.message || "Falha ao remover chave do .env" });
+    const msg = String(error?.message || '');
+    const status = /Acesso negado|ADMIN_SECRET/i.test(msg) ? 403 : 500;
+    if (status >= 500) {
+      console.error('Env keys DELETE failed:', error);
+    }
+    res.status(status).json({ error: status === 403 ? 'Acesso negado' : 'Falha ao remover chave do .env' });
   }
 });
 
 app.get("/api/version", (req, res) => {
+  try {
+    assertAdminSecret(req);
+  } catch (error: any) {
+    const msg = String(error?.message || '');
+    const status = /Acesso negado|ADMIN_SECRET/i.test(msg) ? 403 : 500;
+    if (status === 403) {
+      console.warn('Admin auth denied on GET /api/version');
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    return res.status(500).json({ error: 'Internal Server Error' });
+  }
+
   let pkgVersion = "0.2.0";
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf-8"));
@@ -264,25 +414,8 @@ app.get("/api/version", (req, res) => {
   } catch {
     // ignore read error
   }
-  let gitBranch = "main";
-  let gitCommit = "";
-  let commitCount = 0;
-  let dirty = false;
-  try {
-    gitBranch = execSync("git rev-parse --abbrev-ref HEAD", { encoding: "utf-8" }).trim();
-    gitCommit = execSync("git rev-parse --short HEAD", { encoding: "utf-8" }).trim();
-    commitCount = parseInt(execSync("git rev-list --count HEAD", { encoding: "utf-8" }).trim(), 10) || 0;
-    dirty = execSync("git status --porcelain", { encoding: "utf-8" }).trim().length > 0;
-  } catch {
-    // git not initialized
-  }
-  res.json({
-    version: pkgVersion,
-    branch: gitBranch,
-    commit: gitCommit,
-    commitCount,
-    dirty,
-  });
+
+  res.json({ version: pkgVersion });
 });
 
 // --- AI GUARDRAILS & PROMPTS ---
@@ -309,25 +442,71 @@ app.get("/api/db/knowledge", async (req, res) => {
   }
 });
 
+let pdfParseActive = 0;
+const PDF_PARSE_MAX_CONCURRENCY = 1;
+function tryAcquirePdfParseSlot(): boolean {
+  if (pdfParseActive >= PDF_PARSE_MAX_CONCURRENCY) return false;
+  pdfParseActive++;
+  return true;
+}
+function releasePdfParseSlot(): void {
+  pdfParseActive = Math.max(0, pdfParseActive - 1);
+}
+
+function safeKnowledgeTitle(input: any): string {
+  const raw = typeof input === 'string' ? input : '';
+  const base = path.basename(raw).trim();
+  return base.length > 200 ? base.slice(0, 200) : base;
+}
+
 app.post("/api/db/knowledge/upload", upload.single('file'), async (req, res) => {
+  const slotAcquired = tryAcquirePdfParseSlot();
+  if (!slotAcquired) {
+    return res.status(429).json({ error: 'Servidor ocupado. Tente novamente em instantes.' });
+  }
   try {
+    // SECURITY: knowledge-base writes are administrative operations
+    assertAdminSecret(req);
+
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-    
-    const parser = new PDFParse({ data: req.file.buffer });
-    const data = await parser.getText();
-    await parser.destroy();
+
+    if (typeof (req.file as any).size === 'number' && (req.file as any).size > MAX_PDF_UPLOAD_BYTES) {
+      return res.status(413).json({ error: 'Arquivo muito grande.' });
+    }
+
+    const { text } = await parsePdfWithTimeout(req.file.buffer, 12_000);
+    const MAX_EXTRACTED_TEXT_CHARS = 200_000;
+    const cappedText = text.length > MAX_EXTRACTED_TEXT_CHARS ? text.slice(0, MAX_EXTRACTED_TEXT_CHARS) : text;
+
     const db = await getDatabase();
     const id = crypto.randomUUID();
-    
+    const title = safeKnowledgeTitle(req.file.originalname);
+
     await db.run(
       "INSERT INTO knowledge_base (id, title, content, source, category, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-      [id, req.file.originalname, data.text, 'upload', 'custom', Date.now()]
+      [id, title, cappedText, 'upload', 'custom', Date.now()]
     );
-    
-    res.json({ success: true, id, text: data.text.substring(0, 500) + "..." });
+
+    res.json({ success: true, id, text: cappedText.substring(0, 500) + "..." });
   } catch (error: any) {
+    const msg = String(error?.message || '');
+    if (msg === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ error: 'Arquivo muito grande.' });
+    }
+    if (/Invalid file type/i.test(msg)) {
+      return res.status(400).json({ error: 'Tipo de arquivo inválido. Envie um PDF.' });
+    }
+    if (/Acesso negado|ADMIN_SECRET/i.test(msg)) {
+      return res.status(403).json({ error: 'Acesso negado' });
+    }
+    if (/timed out/i.test(msg)) {
+      return res.status(408).json({ error: 'Tempo limite ao processar o PDF.' });
+    }
+
     console.error("PDF Error:", error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Falha ao processar PDF.' });
+  } finally {
+    releasePdfParseSlot();
   }
 });
 
@@ -345,13 +524,34 @@ app.delete("/api/db/knowledge/:id", async (req, res) => {
   }
 });
 
+async function parsePdfWithTimeout(buffer: Buffer, timeoutMs = 12_000): Promise<{ text: string }> {
+  const parser = new PDFParse({ data: buffer });
+  const timeoutErr = new Error('PDF parsing timed out');
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const parsePromise = parser.getText();
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(timeoutErr), timeoutMs);
+    });
+    const data: any = await Promise.race([parsePromise, timeoutPromise]);
+    const text = typeof data?.text === 'string' ? data.text : '';
+    return { text };
+  } finally {
+    if (timer) clearTimeout(timer);
+    try {
+      await parser.destroy();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 app.post("/api/pdf/extract", upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "Nenhum arquivo enviado." });
-    const parser = new PDFParse({ data: req.file.buffer });
-    const data = await parser.getText();
-    await parser.destroy();
-    res.json({ success: true, title: req.file.originalname, text: data.text });
+    const { text } = await parsePdfWithTimeout(req.file.buffer, 12_000);
+    const cappedText = text.length > 1_000_000 ? text.slice(0, 1_000_000) : text;
+    res.json({ success: true, title: req.file.originalname, text: cappedText });
   } catch (error: any) {
     console.error("PDF Extract Error:", error);
     res.status(500).json({ error: error.message });
@@ -359,8 +559,10 @@ app.post("/api/pdf/extract", upload.single('file'), async (req, res) => {
 });
 
 // --- Plugins (admin features are optional) ---
-app.get('/api/plugins', async (_req, res) => {
+app.get('/api/plugins', async (req, res) => {
   try {
+    assertAdminSecret(req);
+    assertAdminRouteAllowed(null, AUTH_MODE);
     const { loadInstalledPlugins } = await import('./src/plugins/pluginLoader');
     const plugins = loadInstalledPlugins({ projectRoot: process.cwd() });
     res.json({
@@ -368,30 +570,66 @@ app.get('/api/plugins', async (_req, res) => {
       plugins: plugins.map((p) => ({ id: p.id, kind: p.kind, title: p.title, version: p.version })),
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    const msg = String(error?.message || '');
+    const status = /Acesso negado|ADMIN_SECRET/i.test(msg) ? 403 : 500;
+    if (status >= 500) {
+      console.error('Plugins GET failed:', error);
+    }
+    res.status(status).json({ error: status === 403 ? 'Acesso negado' : 'Internal Server Error' });
   }
 });
 
 app.post('/api/plugins/install', upload.single('file'), async (req, res) => {
+  let tmpPack: string | null = null;
   try {
+    assertAdminSecret(req);
     assertAdminRouteAllowed(null, AUTH_MODE);
     if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
 
+    // SECURITY: plugin installation is a supply-chain boundary.
+    // Require trusted publisher keys to be configured; otherwise, refuse installation.
+    const trustedKeysConfigured = Boolean((process.env.RW_TRUSTED_PLUGIN_PUBLISHER_KEYS || '').trim());
+    if (!trustedKeysConfigured) {
+      return res.status(501).json({
+        error:
+          'Instalação de plugins desabilitada: configure RW_TRUSTED_PLUGIN_PUBLISHER_KEYS para habilitar instalação segura de packs assinados.',
+      });
+    }
+
+    const MAX_PLUGIN_PACK_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MiB
+    const size = typeof (req.file as any).size === 'number' ? (req.file as any).size : (req.file.buffer?.length || 0);
+    if (!size || size > MAX_PLUGIN_PACK_UPLOAD_BYTES) {
+      return res.status(413).json({ error: 'Arquivo muito grande.' });
+    }
+
     const sha256 = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
-    const expectedSha256 = typeof req.body?.sha256 === 'string' ? req.body.sha256 : undefined;
+    const packSignatureB64 = typeof req.body?.packSignatureB64 === 'string' ? req.body.packSignatureB64.trim() : '';
+    if (!packSignatureB64) {
+      return res.status(400).json({ error: 'packSignatureB64 é obrigatório.' });
+    }
+    if (packSignatureB64.length > 8192) {
+      return res.status(413).json({ error: 'packSignatureB64 excede o tamanho máximo permitido.' });
+    }
+
+    const expectedPluginId = typeof req.body?.pluginId === 'string' ? req.body.pluginId.trim() : '';
+    if (!expectedPluginId) {
+      return res.status(400).json({ error: 'pluginId é obrigatório.' });
+    }
+    if (expectedPluginId.length > 64) {
+      return res.status(413).json({ error: 'pluginId excede o tamanho máximo permitido.' });
+    }
 
     const tmpDir = path.join(process.cwd(), '.tmp');
-    if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir);
-    const tmpPack = path.join(tmpDir, `plugin-${Date.now()}-${crypto.randomUUID()}.tar.gz`);
+    if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
+    tmpPack = path.join(tmpDir, `plugin-${Date.now()}-${crypto.randomUUID()}.tar.gz`);
     fs.writeFileSync(tmpPack, req.file.buffer);
 
-    const installed = installPluginPack({
+    const installed = await (installPluginPack as any)({
       projectRoot: process.cwd(),
       packFilePath: tmpPack,
-      expectedSha256,
+      packSignatureB64,
+      expectedPluginId,
     });
-
-    fs.rmSync(tmpPack, { force: true });
 
     res.json({
       success: true,
@@ -399,7 +637,18 @@ app.post('/api/plugins/install', upload.single('file'), async (req, res) => {
       plugin: { id: installed.id, kind: installed.kind, title: installed.title, version: installed.version },
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    const msg = String(error?.message || '');
+    const status = /Acesso negado|ADMIN_SECRET/i.test(msg) ? 403 : 500;
+    if (status >= 500) {
+      console.error('Plugins install failed:', error);
+    }
+    res.status(status).json({ error: status === 403 ? 'Acesso negado' : 'Internal Server Error' });
+  } finally {
+    try {
+      if (tmpPack) fs.rmSync(tmpPack, { force: true });
+    } catch {
+      // ignore cleanup failure
+    }
   }
 });
 
@@ -415,10 +664,46 @@ app.get("/api/local-ai/models", async (req, res) => {
   }
 });
 
+function sanitizeModelFileName(input: any): string | null {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+  const base = path.basename(raw);
+  if (!/^[a-zA-Z0-9._-]+\.gguf$/i.test(base)) return null;
+  return base;
+}
+
+function parseBoundedInt(raw: any, fallback: number, min: number, max: number): number {
+  const n = typeof raw === 'number' ? raw : parseInt(String(raw ?? ''), 10);
+  if (!Number.isFinite(n)) return fallback;
+  const i = Math.trunc(n);
+  if (i < min) return min;
+  if (i > max) return max;
+  return i;
+}
+
+let localInferenceActive = 0;
+const LOCAL_INFERENCE_MAX_CONCURRENCY = 1;
+function tryAcquireLocalInferenceSlot(): boolean {
+  if (localInferenceActive >= LOCAL_INFERENCE_MAX_CONCURRENCY) return false;
+  localInferenceActive++;
+  return true;
+}
+function releaseLocalInferenceSlot(): void {
+  localInferenceActive = Math.max(0, localInferenceActive - 1);
+}
+
 app.post("/api/local-ai/generate", async (req, res) => {
+  const slotAcquired = tryAcquireLocalInferenceSlot();
+  if (!slotAcquired) {
+    return res.status(429).json({ error: 'Servidor ocupado. Tente novamente em instantes.' });
+  }
   try {
     const { prompt, modelName, gpuLayers, threads } = req.body;
-    if (!modelName) return res.status(400).json({ error: "Model name is required" });
+    const safeModelName = sanitizeModelFileName(modelName);
+    if (!safeModelName) return res.status(400).json({ error: "Model name is required" });
+    const promptText = typeof prompt === 'string' ? prompt : '';
+    if (!promptText.trim()) return res.status(400).json({ error: 'Prompt is required' });
+    if (promptText.length > 8000) return res.status(413).json({ error: 'Prompt muito grande.' });
 
     const db = await getDatabase();
     const promptLower = prompt.toLowerCase();
@@ -440,36 +725,75 @@ app.post("/api/local-ai/generate", async (req, res) => {
       augmentedPrompt = prompt;
     }
 
-    const modelPath = path.join(process.cwd(), 'models', modelName);
-    const result = await runLocalInference(augmentedPrompt, {
-      modelPath,
-      gpuLayers: parseInt(gpuLayers) || 0,
-      threads: parseInt(threads) || 4
-    }, SYSTEM_IDENTITY);
+    const modelPath = path.join(process.cwd(), 'models', safeModelName);
+    const result = await runLocalInference(
+      augmentedPrompt,
+      {
+        modelPath,
+        gpuLayers: parseBoundedInt(gpuLayers, 0, 0, 128),
+        threads: parseBoundedInt(threads, 4, 1, 8),
+      },
+      SYSTEM_IDENTITY
+    );
 
     res.json({ text: result });
   } catch (error: any) {
     console.error("Local AI Error:", error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Falha ao executar inferência local.' });
+  } finally {
+    releaseLocalInferenceSlot();
   }
 });
 
 app.post("/api/local-ai/download", async (req, res) => {
   try {
+    assertAdminSecret(req);
     const { url, fileName } = req.body;
-    if (!url || !fileName) return res.status(400).json({ error: "URL and fileName are required" });
+
+    const safeFileName = sanitizeModelFileName(fileName);
+    if (!url || !safeFileName) return res.status(400).json({ error: "URL and fileName are required" });
+
+    let parsed: URL;
+    try {
+      parsed = new URL(String(url));
+    } catch {
+      return res.status(400).json({ error: 'URL inválida.' });
+    }
+
+    // https-only + basic host allowlist to prevent SSRF
+    if (parsed.protocol !== 'https:') {
+      return res.status(400).json({ error: 'Somente URLs https são permitidas.' });
+    }
+
+    const allowedHosts = new Set(['huggingface.co', 'cdn-lfs.huggingface.co', 'hf.co', 'github.com', 'raw.githubusercontent.com']);
+    const host = parsed.hostname.toLowerCase();
+    if (!allowedHosts.has(host)) {
+      return res.status(400).json({ error: 'Host não permitido para download.' });
+    }
+
+    const lookups = await dns.promises.lookup(host, { all: true, verbatim: true });
+    for (const addr of lookups) {
+      if (isPrivateIp(addr.address)) {
+        return res.status(400).json({ error: 'Destino resolve para IP privado/local (bloqueado).' });
+      }
+    }
 
     const modelsDir = path.join(process.cwd(), 'models');
     if (!fs.existsSync(modelsDir)) fs.mkdirSync(modelsDir);
-    const dest = path.join(modelsDir, fileName);
+    const dest = path.join(modelsDir, safeFileName);
 
     if (fs.existsSync(dest)) return res.json({ success: true, message: "File already exists" });
 
-    console.log(`Downloading model from ${url} to ${dest}...`);
-    const response = await fetch(url);
+    const tmpDest = path.join(modelsDir, `.${safeFileName}.${crypto.randomUUID()}.tmp`);
+
+    console.log(`Downloading model from ${parsed.toString()} to ${dest}...`);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 60000);
+    const response = await fetch(parsed.toString(), { redirect: 'error', signal: controller.signal });
+    clearTimeout(timeout);
     if (!response.ok) throw new Error(`Failed to download: ${response.statusText}`);
 
-    const fileStream = fs.createWriteStream(dest);
+    const fileStream = fs.createWriteStream(tmpDest, { flags: 'wx' });
     const reader = response.body?.getReader();
 
     try {
@@ -487,9 +811,11 @@ app.post("/api/local-ai/download", async (req, res) => {
         fileStream.on('error', reject);
         fileStream.end();
       });
+
+      fs.renameSync(tmpDest, dest);
     } catch (streamErr) {
       fileStream.destroy();
-      if (fs.existsSync(dest)) fs.unlinkSync(dest);
+      if (fs.existsSync(tmpDest)) fs.unlinkSync(tmpDest);
       throw streamErr;
     }
 
@@ -869,10 +1195,21 @@ async function seedKnowledge() {
 // AI Routes
 app.post("/api/ai/proxy", async (req, res) => {
   try {
+    // Admin-only: proxying arbitrary upstreams is high risk.
+    assertAdminSecret(req);
+
     const { baseUrl, path, method = 'POST', body, apiKey, provider } = req.body;
-    
-    if (!baseUrl) {
+
+    if (!baseUrl || typeof baseUrl !== 'string') {
       return res.status(400).json({ error: "Base URL is required" });
+    }
+    if (typeof path !== 'string') {
+      return res.status(400).json({ error: 'Path is required' });
+    }
+
+    const normalizedMethod = typeof method === 'string' ? method.toUpperCase() : 'POST';
+    if (normalizedMethod !== 'GET' && normalizedMethod !== 'POST') {
+      return res.status(400).json({ error: 'Método HTTP não suportado no proxy (apenas GET/POST).' });
     }
 
     let resolvedProvider = typeof provider === 'string' ? provider : '';
@@ -928,7 +1265,15 @@ app.post("/api/ai/proxy", async (req, res) => {
       normalizedBase.endsWith('/v1') && path.startsWith('/v1/')
         ? path.slice(3)
         : path;
-    const url = `${normalizedBase}${normalizedPath}`;
+    let targetUrl: URL;
+    try {
+      targetUrl = new URL(`${normalizedBase}${normalizedPath}`);
+    } catch {
+      return res.status(400).json({ error: 'Base URL/path inválidos.' });
+    }
+
+    await assertSafeProxyUrl(targetUrl);
+    const url = targetUrl.toString();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
@@ -938,16 +1283,25 @@ app.post("/api/ai/proxy", async (req, res) => {
     }
 
     const fetchOptions: any = {
-      method,
+      method: normalizedMethod,
       headers,
     };
 
-    if (method !== 'GET' && finalBody) {
+    if (normalizedMethod !== 'GET' && finalBody) {
       fetchOptions.body = JSON.stringify(finalBody);
     }
 
-    const response = await fetch(url, fetchOptions);
+    const controller = new AbortController();
+    const timeoutMs = 15_000;
+    const t = setTimeout(() => controller.abort(), timeoutMs);
+
+    const response = await fetch(url, { ...fetchOptions, signal: controller.signal });
+    clearTimeout(t);
+
     const rawText = await response.text();
+    if (rawText && rawText.length > 1_000_000) {
+      return res.status(502).json({ error: 'Upstream response too large' });
+    }
     let parsedData: any = null;
     try {
       parsedData = rawText ? JSON.parse(rawText) : {};
@@ -1150,13 +1504,50 @@ async function startServer() {
   }
 
   try {
-    const manifestUrl =
-      typeof process.env.ASSETS_MANIFEST_URL === 'string' ? process.env.ASSETS_MANIFEST_URL.trim() : '';
+    const getSafeAssetsManifestUrlFromEnv = (): string | undefined => {
+      const raw = typeof process.env.ASSETS_MANIFEST_URL === 'string' ? process.env.ASSETS_MANIFEST_URL.trim() : '';
+      if (!raw) return undefined;
+
+      // SECURITY: Disallow remote update channel overrides in production.
+      if (process.env.NODE_ENV === 'production') {
+        console.warn('Ignoring ASSETS_MANIFEST_URL override in production.');
+        return undefined;
+      }
+
+      let parsed: URL;
+      try {
+        parsed = new URL(raw);
+      } catch {
+        throw new Error('ASSETS_MANIFEST_URL inválida: URL malformada.');
+      }
+
+      if (parsed.protocol !== 'https:') {
+        throw new Error('ASSETS_MANIFEST_URL inválida: somente https é permitido.');
+      }
+
+      const allowFromEnv = typeof process.env.ASSETS_MANIFEST_ALLOWED_HOSTS === 'string'
+        ? process.env.ASSETS_MANIFEST_ALLOWED_HOSTS.trim()
+        : '';
+      const allow = new Set(
+        (allowFromEnv ? allowFromEnv.split(',') : ['raw.githubusercontent.com', 'github.com'])
+          .map((h) => h.trim().toLowerCase())
+          .filter(Boolean)
+      );
+
+      const host = parsed.hostname.toLowerCase();
+      if (!allow.has(host)) {
+        throw new Error('ASSETS_MANIFEST_URL bloqueada: host não permitido.');
+      }
+
+      return parsed.toString();
+    };
+
+    const manifestUrl = getSafeAssetsManifestUrlFromEnv();
 
     await ensureTtsPackInstalled({
       projectRoot: process.cwd(),
       appVersion: process.env.npm_package_version || '0.0.0',
-      assetsManifestUrl: manifestUrl || undefined,
+      assetsManifestUrl: manifestUrl,
       packId: 'tts-pack',
     });
   } catch (err) {

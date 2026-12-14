@@ -39,10 +39,11 @@ function pbkdf2Hash(password: string, saltHex: string): string {
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
-  const aBuf = Buffer.from(a);
-  const bBuf = Buffer.from(b);
-  if (aBuf.length !== bBuf.length) return false;
-  return crypto.timingSafeEqual(aBuf, bBuf);
+  // Compare fixed-length digests to avoid length-based early returns or exceptions
+  // (timingSafeEqual throws if buffer lengths differ).
+  const aDigest = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const bDigest = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(aDigest, bDigest);
 }
 
 export function hashPassword(password: string): string {
@@ -138,16 +139,73 @@ export async function signupLocalUser(input: {
   return { user: safeUser, session };
 }
 
+const LOGIN_THROTTLE_KEY = 'auth_login_throttle_v1';
+
+type LoginThrottleState = {
+  failedCount: number;
+  lockoutUntil: number;
+  lastFailedAt: number;
+};
+
+function computeLockoutMs(failedCount: number): number {
+  const threshold = 5;
+  if (failedCount < threshold) return 0;
+  const baseMs = 30_000;
+  const exp = Math.min(failedCount - threshold, 5);
+  const ms = baseMs * Math.pow(2, exp);
+  return Math.min(ms, 15 * 60_000);
+}
+
+async function getLoginThrottleState(): Promise<LoginThrottleState> {
+  const s = await getSetting<LoginThrottleState>(LOGIN_THROTTLE_KEY);
+  const failedCount = Number(s?.failedCount ?? 0);
+  const lockoutUntil = Number(s?.lockoutUntil ?? 0);
+  const lastFailedAt = Number(s?.lastFailedAt ?? 0);
+  return {
+    failedCount: Number.isFinite(failedCount) && failedCount > 0 ? Math.floor(failedCount) : 0,
+    lockoutUntil: Number.isFinite(lockoutUntil) && lockoutUntil > 0 ? Math.floor(lockoutUntil) : 0,
+    lastFailedAt: Number.isFinite(lastFailedAt) && lastFailedAt > 0 ? Math.floor(lastFailedAt) : 0,
+  };
+}
+
+async function recordFailedLoginAttempt(now: number): Promise<void> {
+  const state = await getLoginThrottleState();
+  const failedCount = (state.failedCount || 0) + 1;
+  const lockoutMs = computeLockoutMs(failedCount);
+  const lockoutUntil = lockoutMs > 0 ? now + lockoutMs : 0;
+  await setSetting(LOGIN_THROTTLE_KEY, { failedCount, lockoutUntil, lastFailedAt: now } as LoginThrottleState);
+}
+
+async function clearLoginThrottleState(): Promise<void> {
+  await setSetting(LOGIN_THROTTLE_KEY, { failedCount: 0, lockoutUntil: 0, lastFailedAt: 0 } as LoginThrottleState);
+}
+
+async function enforceLoginThrottle(now: number): Promise<void> {
+  const state = await getLoginThrottleState();
+  if (state.lockoutUntil && now < state.lockoutUntil) {
+    throw new Error('Email ou senha inválidos.');
+  }
+}
+
 export async function loginLocalUser(input: { email: string; password: string }): Promise<{ session: LocalAuthSession }> {
   const email = (input.email || '').trim().toLowerCase();
   const password = input.password || '';
 
+  const now = Date.now();
+  await enforceLoginThrottle(now);
+
   const user = await getLocalAuthUser();
   if (!user) throw new Error('Nenhum usuário cadastrado.');
-  if (user.email !== email) throw new Error('Email ou senha inválidos.');
-  if (!verifyPassword(password, user.passwordHash)) throw new Error('Email ou senha inválidos.');
 
-  const session: LocalAuthSession = { email, loggedInAt: Date.now() };
+  const ok = user.email === email && verifyPassword(password, user.passwordHash);
+  if (!ok) {
+    await recordFailedLoginAttempt(now);
+    throw new Error('Email ou senha inválidos.');
+  }
+
+  await clearLoginThrottleState();
+
+  const session: LocalAuthSession = { email, loggedInAt: now };
   await setSetting(SESSION_KEY, session);
   return { session };
 }

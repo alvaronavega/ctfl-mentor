@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { getDatabase } from '../src/db/database';
 
-test('usa somente memória em modo de teste e preserva o banco existente', async () => {
+test('usa sqlite dedicado em modo de teste e preserva o banco existente', async () => {
   assert.equal(process.env.APP_ENV, 'test');
   const temporaryDirectory = mkdtempSync(path.join(os.tmpdir(), 'ctfl-test-'));
   const originalDirectory = process.cwd();
@@ -57,11 +57,20 @@ test('processo de teste não lê nem altera banco pessoal no diretório de execu
   const hash = (buffer: Buffer) => createHash('sha256').update(buffer).digest('hex');
   try {
     const program = `import { getDatabase } from ${JSON.stringify(modulePath)}; const db = await getDatabase(); await db.run('INSERT INTO progress (id, data, updated_at) VALUES (?, ?, ?)', ['test', '{}', 1]);`;
-    const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', program], {
-      cwd: temporaryDirectory,
-      env: { ...process.env, APP_ENV: 'test' },
-      encoding: 'utf8',
-    });
+    const result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', '--input-type=module', '-e', program],
+      {
+        cwd: temporaryDirectory,
+        env: {
+          ...process.env,
+          APP_ENV: 'test',
+          TEST_DB_PATH: path.join(temporaryDirectory, '.tmp', 'mentor_ctfl.test.db'),
+          RESET_TEST_DB: '1',
+        },
+        encoding: 'utf8',
+      }
+    );
     assert.equal(result.status, 0, result.stderr);
     assert.ok(existsSync(sentinelPath));
     assert.equal(hash(readFileSync(sentinelPath)), hash(sentinel));
