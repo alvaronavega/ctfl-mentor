@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import type { AssetsManifestV1 } from './assetsManifest';
 import { isAssetsManifestV1, pickCompatiblePack } from './assetsManifestClient';
@@ -16,9 +15,20 @@ function normalizeSha256(x: string) {
   return x.trim().toLowerCase().replace(/^sha256:/, '');
 }
 
-function sha256File(filePath: string) {
-  const buf = fs.readFileSync(filePath);
-  return crypto.createHash('sha256').update(buf).digest('hex');
+function sha256File(filePath: string): string {
+  // Streamed chunked hash (avoids reading the whole pack into memory).
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const hash = crypto.createHash('sha256');
+    const buf = Buffer.alloc(64 * 1024);
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hash.update(buf.subarray(0, bytesRead));
+    }
+    return hash.digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function hasTtsModelsInstalled(projectRoot: string): boolean {
@@ -71,7 +81,11 @@ export async function ensureTtsPackInstalled({
   fs.mkdirSync(dest, { recursive: true });
 
   try {
-    execFileSync('tar', ['-xf', tmpPack, '-C', dest], { stdio: 'ignore' });
+    // Deterministic tar resolution + minimal env (no PATH inheritance), and a
+    // pre-extraction listing validation to block tar-slip style traversal.
+    const { runTar, validateTarListingForTest } = await import('./safeTar');
+    validateTarListingForTest(tmpPack, dest);
+    runTar(['-xf', tmpPack, '-C', dest, '--no-same-owner', '--no-same-permissions']);
   } finally {
     fs.rmSync(tmpPack, { force: true });
   }

@@ -23,7 +23,65 @@ import { installPluginPack } from "./src/plugins/pluginInstaller";
 
 const AUTH_MODE = getAuthModeFromServerEnv();
 
-const upload = multer({ storage: multer.memoryStorage() });
+// Bounded uploads (AXET-a3f9b842): cap in-memory upload size.
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MiB
+const MAX_MODEL_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES } });
+
+// Per-IP sliding-window rate limiter (AXET-f0c35f46, AXET-864f9f26).
+type RateBucket = { count: number; resetAt: number };
+const rateBuckets = new Map<string, RateBucket>();
+function rateLimit(key: string, limit: number, windowMs: number): { ok: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const bucket = rateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return { ok: true, retryAfterSec: 0 };
+  }
+  bucket.count += 1;
+  if (bucket.count > limit) {
+    return { ok: false, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+  }
+  return { ok: true, retryAfterSec: 0 };
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of rateBuckets) {
+    if (v.resetAt <= now) rateBuckets.delete(k);
+  }
+}, 60_000).unref?.();
+
+// Admin secret policy (AXET-f0c35f46): require a long shared secret when set.
+function getAdminSecret(): string | null {
+  const raw = String(process.env.ADMIN_SECRET || "").trim();
+  if (!raw) return null;
+  if (raw.length < 32) {
+    console.warn("[security] ADMIN_SECRET definido com menos de 32 caracteres — recusado.");
+    return null;
+  }
+  return raw;
+}
+function assertAdminSecret(req: any): void {
+  const secret = getAdminSecret();
+  if (!secret) throw new Error("Admin auth não configurada (ADMIN_SECRET ausente ou fraco).");
+  const provided = String(req?.headers?.["x-admin-secret"] || "");
+  const a = Buffer.from(provided);
+  const b = Buffer.from(secret);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    throw new Error("Segredo de administrador inválido.");
+  }
+}
+
+// PDF sanity checks (AXET-a3f9b842).
+function looksLikePdf(buffer?: Buffer): boolean {
+  return !!buffer && buffer.length >= 5 && buffer.subarray(0, 5).toString("latin1") === "%PDF-";
+}
+function isAcceptablePdfUpload(file: any): boolean {
+  if (!file) return false;
+  const nameOk = /\.pdf$/i.test(String(file.originalname || ""));
+  const mimeOk = file.mimetype === "application/pdf";
+  return nameOk && mimeOk && looksLikePdf(file.buffer);
+}
 
 const app = express();
 const PORT = 3000;
@@ -333,6 +391,15 @@ app.post("/api/db/knowledge/upload", upload.single('file'), async (req, res) => 
 
 app.delete("/api/db/knowledge/:id", async (req, res) => {
   try {
+    // AXET-9769edf9: destructive writes require admin auth (auth-mode + secret).
+    assertAdminRouteAllowed(null, AUTH_MODE);
+    const ip = req.ip || req.socket?.remoteAddress || "unknown";
+    const rl = rateLimit(`admin:${ip}`, 30, 60_000);
+    if (!rl.ok) {
+      res.setHeader("Retry-After", String(rl.retryAfterSec));
+      return res.status(429).json({ error: "Muitas tentativas. Tente novamente mais tarde." });
+    }
+    assertAdminSecret(req);
     const db = await getDatabase();
     const { id } = req.params;
     const result = await db.run("DELETE FROM knowledge_base WHERE id = ? AND source != 'official'", [id]);
@@ -341,26 +408,32 @@ app.delete("/api/db/knowledge/:id", async (req, res) => {
     }
     res.json({ success: true });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: "Falha ao remover documento." });
   }
 });
 
 app.post("/api/pdf/extract", upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "Nenhum arquivo enviado." });
+    if (!isAcceptablePdfUpload(req.file)) {
+      return res.status(400).json({ error: "Arquivo inválido: envie um PDF." });
+    }
     const parser = new PDFParse({ data: req.file.buffer });
     const data = await parser.getText();
     await parser.destroy();
     res.json({ success: true, title: req.file.originalname, text: data.text });
   } catch (error: any) {
     console.error("PDF Extract Error:", error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: "Falha ao processar o PDF." });
   }
 });
 
 // --- Plugins (admin features are optional) ---
 app.get('/api/plugins', async (_req, res) => {
   try {
+    // AXET-ae03177d: admin-only listing guarded by auth mode AND admin secret.
+    assertAdminRouteAllowed(null, AUTH_MODE);
+    assertAdminSecret(_req);
     const { loadInstalledPlugins } = await import('./src/plugins/pluginLoader');
     const plugins = loadInstalledPlugins({ projectRoot: process.cwd() });
     res.json({
@@ -368,30 +441,58 @@ app.get('/api/plugins', async (_req, res) => {
       plugins: plugins.map((p) => ({ id: p.id, kind: p.kind, title: p.title, version: p.version })),
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: 'Falha ao listar plugins.' });
   }
 });
 
 app.post('/api/plugins/install', upload.single('file'), async (req, res) => {
+  let tmpPack: string | null = null;
   try {
     assertAdminRouteAllowed(null, AUTH_MODE);
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const rl = rateLimit(`plugin-install:${ip}`, 5, 60_000);
+    if (!rl.ok) {
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      return res.status(429).json({ error: 'Muitas tentativas. Tente novamente mais tarde.' });
+    }
+    assertAdminSecret(req);
+
+    // AXET-f144dfae: refuse installs unless trusted publisher keys are configured.
+    if (!String(process.env.RW_TRUSTED_PLUGIN_PUBLISHER_KEYS || '').trim()) {
+      return res.status(501).json({
+        error:
+          'Instalação de plugins desabilitada: configure RW_TRUSTED_PLUGIN_PUBLISHER_KEYS (chaves de publishers confiáveis).',
+      });
+    }
+
     if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
+
+    // Require caller-declared plugin id + signature.
+    const pluginId = typeof req.body?.pluginId === 'string' ? req.body.pluginId.trim() : '';
+    if (!pluginId || pluginId.length > 64) {
+      return res.status(400).json({ error: 'Campo pluginId é obrigatório (máx. 64 caracteres).' });
+    }
+    const packSignatureB64 =
+      typeof req.body?.packSignatureB64 === 'string' ? req.body.packSignatureB64.trim() : '';
+    if (!packSignatureB64 || packSignatureB64.length > 8192) {
+      return res.status(400).json({ error: 'Campo packSignatureB64 é obrigatório (máx. 8192 caracteres).' });
+    }
 
     const sha256 = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
     const expectedSha256 = typeof req.body?.sha256 === 'string' ? req.body.sha256 : undefined;
 
     const tmpDir = path.join(process.cwd(), '.tmp');
     if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir);
-    const tmpPack = path.join(tmpDir, `plugin-${Date.now()}-${crypto.randomUUID()}.tar.gz`);
+    tmpPack = path.join(tmpDir, `plugin-${Date.now()}-${crypto.randomUUID()}.tar.gz`);
     fs.writeFileSync(tmpPack, req.file.buffer);
 
     const installed = installPluginPack({
       projectRoot: process.cwd(),
       packFilePath: tmpPack,
       expectedSha256,
+      expectedPluginId: pluginId,
+      packSignatureB64,
     });
-
-    fs.rmSync(tmpPack, { force: true });
 
     res.json({
       success: true,
@@ -399,11 +500,24 @@ app.post('/api/plugins/install', upload.single('file'), async (req, res) => {
       plugin: { id: installed.id, kind: installed.kind, title: installed.title, version: installed.version },
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    console.error('Plugin install error:', error);
+    res.status(500).json({ error: 'Falha ao instalar o plugin.' });
+  } finally {
+    // Always clean up the uploaded temp pack (AXET-f144dfae item 5).
+    if (tmpPack) {
+      try {
+        fs.rmSync(tmpPack, { force: true });
+      } catch {
+        // ignore cleanup failure
+      }
+    }
   }
 });
 
 // Local AI Models Routes
+const LOCAL_AI_MAX_PROMPT_CHARS = 16_000;
+let localAiInFlight = 0; // global concurrency cap (AXET-864f9f26)
+
 app.get("/api/local-ai/models", async (req, res) => {
   try {
     const modelsDir = path.join(process.cwd(), 'models');
@@ -411,63 +525,149 @@ app.get("/api/local-ai/models", async (req, res) => {
     const files = fs.readdirSync(modelsDir).filter(f => f.endsWith('.gguf'));
     res.json({ models: files });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: "Falha ao listar modelos." });
   }
 });
 
 app.post("/api/local-ai/generate", async (req, res) => {
   try {
+    // AXET-864f9f26: unauthenticated local inference DoS — opt-in flag + per-IP rate limit.
+    if (String(process.env.LOCAL_AI_PUBLIC_ENABLED || '').trim() !== 'true') {
+      return res.status(503).json({ error: 'Inferência local desabilitada (defina LOCAL_AI_PUBLIC_ENABLED=true para habilitar).' });
+    }
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const rl = rateLimit(`local-ai:${ip}`, 10, 60_000);
+    if (!rl.ok) {
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      return res.status(429).json({ error: 'Muitas requisições. Tente novamente mais tarde.' });
+    }
+    if (localAiInFlight >= Number(process.env.LOCAL_AI_MAX_CONCURRENCY || 1)) {
+      res.setHeader('Retry-After', '5');
+      return res.status(429).json({ error: 'Motor de inferência ocupado. Tente novamente em instantes.' });
+    }
+
     const { prompt, modelName, gpuLayers, threads } = req.body;
-    if (!modelName) return res.status(400).json({ error: "Model name is required" });
-
-    const db = await getDatabase();
-    const promptLower = prompt.toLowerCase();
-    const words = promptLower.split(/\s+/).filter((w: string) => w.length > 3);
-    let relevantDocs = [];
-    
-    if (words.length > 0) {
-      const searchTerms = words.slice(0, 5).map((w: string) => `%${w}%`);
-      const placeholders = searchTerms.map(() => `content LIKE ?`).join(' OR ');
-      const query = `SELECT title, content FROM knowledge_base WHERE ${placeholders} LIMIT 3`;
-      relevantDocs = await db.all(query, searchTerms);
+    if (!modelName || typeof modelName !== 'string') return res.status(400).json({ error: "Model name is required" });
+    if (typeof prompt !== 'string' || !prompt.trim()) return res.status(400).json({ error: "Prompt é obrigatório" });
+    if (prompt.length > LOCAL_AI_MAX_PROMPT_CHARS) {
+      return res.status(400).json({ error: `Prompt excede o limite de ${LOCAL_AI_MAX_PROMPT_CHARS} caracteres.` });
     }
 
-    let augmentedPrompt = "";
-    if (relevantDocs.length > 0) {
-      const context = relevantDocs.map(d => `### FONTE OFICIAL: ${d.title}\n${d.content}`).join('\n\n');
-      augmentedPrompt = `Use o contexto oficial abaixo para sua resposta técnica:\n\n${context}\n\nSOLICITAÇÃO DO ALUNO: ${prompt}`;
-    } else {
-      augmentedPrompt = prompt;
+    // AXET-b0ea2a9e: model must be a bare .gguf filename inside ./models (no traversal/symlink),
+    // within a size cap, with GGUF magic before hitting the native binding.
+    const allowedModelsDir = path.resolve(process.cwd(), 'models');
+    if (!/^[A-Za-z0-9._ -]+\.gguf$/i.test(modelName) || modelName.includes('..')) {
+      return res.status(400).json({ error: "Nome de modelo inválido." });
+    }
+    const safeModelPath = path.resolve(allowedModelsDir, modelName);
+    const relModel = path.relative(allowedModelsDir, safeModelPath);
+    if (relModel.startsWith('..') || path.isAbsolute(relModel)) {
+      return res.status(400).json({ error: "Caminho de modelo fora do diretório permitido." });
+    }
+    let modelStat: fs.Stats;
+    try {
+      modelStat = fs.lstatSync(safeModelPath);
+    } catch {
+      return res.status(404).json({ error: "Modelo não encontrado." });
+    }
+    if (modelStat.isSymbolicLink() || !modelStat.isFile()) {
+      return res.status(400).json({ error: "Modelo inválido (symlink ou tipo não permitido)." });
+    }
+    const maxModelBytes = Number(process.env.LOCAL_AI_MAX_MODEL_BYTES || 0) || 32 * 1024 * 1024 * 1024;
+    if (modelStat.size > maxModelBytes) {
+      return res.status(400).json({ error: "Arquivo de modelo excede o tamanho máximo permitido." });
+    }
+    const modelFd = fs.openSync(safeModelPath, 'r');
+    const ggufMagic = Buffer.alloc(4);
+    try {
+      fs.readSync(modelFd, ggufMagic, 0, 4, 0);
+    } finally {
+      fs.closeSync(modelFd);
+    }
+    if (ggufMagic.toString('latin1') !== 'GGUF') {
+      return res.status(400).json({ error: "Arquivo não é um modelo GGUF válido." });
     }
 
-    const modelPath = path.join(process.cwd(), 'models', modelName);
-    const result = await runLocalInference(augmentedPrompt, {
-      modelPath,
-      gpuLayers: parseInt(gpuLayers) || 0,
-      threads: parseInt(threads) || 4
-    }, SYSTEM_IDENTITY);
+    localAiInFlight += 1;
+    try {
+      const db = await getDatabase();
+      const promptLower = prompt.toLowerCase();
+      const words = promptLower.split(/\s+/).filter((w: string) => w.length > 3);
+      let relevantDocs = [];
 
-    res.json({ text: result });
+      if (words.length > 0) {
+        const searchTerms = words.slice(0, 5).map((w: string) => `%${w}%`);
+        const placeholders = searchTerms.map(() => `content LIKE ?`).join(' OR ');
+        const query = `SELECT title, content FROM knowledge_base WHERE ${placeholders} LIMIT 3`;
+        relevantDocs = await db.all(query, searchTerms);
+      }
+
+      let augmentedPrompt = "";
+      if (relevantDocs.length > 0) {
+        const context = relevantDocs.map(d => `### FONTE OFICIAL: ${d.title}\n${d.content}`).join('\n\n');
+        augmentedPrompt = `Use o contexto oficial abaixo para sua resposta técnica:\n\n${context}\n\nSOLICITAÇÃO DO ALUNO: ${prompt}`;
+      } else {
+        augmentedPrompt = prompt;
+      }
+
+      const result = await runLocalInference(augmentedPrompt, {
+        modelPath: safeModelPath,
+        gpuLayers: parseInt(gpuLayers) || 0,
+        threads: parseInt(threads) || 4
+      }, SYSTEM_IDENTITY);
+
+      res.json({ text: result });
+    } finally {
+      localAiInFlight -= 1;
+    }
   } catch (error: any) {
     console.error("Local AI Error:", error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: "Falha na inferência local." });
   }
 });
 
 app.post("/api/local-ai/download", async (req, res) => {
   try {
+    // Model downloads are an admin operation: they place files that later get
+    // parsed by a native binding (AXET-b0ea2a9e / AXET-864f9f26).
+    assertAdminRouteAllowed(null, AUTH_MODE);
+    const ip = req.ip || req.socket?.remoteAddress || "unknown";
+    const rl = rateLimit(`model-download:${ip}`, 3, 10 * 60_000);
+    if (!rl.ok) {
+      res.setHeader("Retry-After", String(rl.retryAfterSec));
+      return res.status(429).json({ error: "Muitas tentativas. Tente novamente mais tarde." });
+    }
+    assertAdminSecret(req);
+
     const { url, fileName } = req.body;
     if (!url || !fileName) return res.status(400).json({ error: "URL and fileName are required" });
+    if (typeof url !== "string" || !/^https:\/\//i.test(url)) {
+      return res.status(400).json({ error: "A URL do modelo deve usar HTTPS." });
+    }
+    if (typeof fileName !== "string" || !/^[A-Za-z0-9._ -]+\.gguf$/i.test(fileName) || fileName.includes("..")) {
+      return res.status(400).json({ error: "Nome de arquivo inválido (somente .gguf, sem caminhos)." });
+    }
 
-    const modelsDir = path.join(process.cwd(), 'models');
+    const modelsDir = path.resolve(process.cwd(), 'models');
     if (!fs.existsSync(modelsDir)) fs.mkdirSync(modelsDir);
-    const dest = path.join(modelsDir, fileName);
+    const dest = path.resolve(modelsDir, fileName);
+    const relDest = path.relative(modelsDir, dest);
+    if (relDest.startsWith('..') || path.isAbsolute(relDest)) {
+      return res.status(400).json({ error: "Caminho de destino fora do diretório de modelos." });
+    }
 
     if (fs.existsSync(dest)) return res.json({ success: true, message: "File already exists" });
 
     console.log(`Downloading model from ${url} to ${dest}...`);
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Failed to download: ${response.statusText}`);
+
+    // Enforce a hard size cap while streaming (rejects oversized/malicious content).
+    const declaredLen = Number(response.headers.get('content-length') || 0);
+    if (declaredLen > MAX_MODEL_DOWNLOAD_BYTES) {
+      return res.status(400).json({ error: "Modelo excede o tamanho máximo permitido." });
+    }
+    let downloadedBytes = 0;
 
     const fileStream = fs.createWriteStream(dest);
     const reader = response.body?.getReader();
@@ -477,6 +677,11 @@ app.post("/api/local-ai/download", async (req, res) => {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          downloadedBytes += value?.byteLength ?? 0;
+          if (downloadedBytes > MAX_MODEL_DOWNLOAD_BYTES) {
+            await reader.cancel().catch(() => {});
+            throw new Error("Modelo excede o tamanho máximo permitido.");
+          }
           if (!fileStream.write(value)) {
             await new Promise<void>((resolve) => fileStream.once('drain', resolve));
           }
